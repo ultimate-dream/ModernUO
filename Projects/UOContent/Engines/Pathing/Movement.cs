@@ -190,6 +190,12 @@ public class MovementImpl : IMovementImpl
         {
             var itemData = TileData.ItemTable[check.ID & TileData.MaxItemValue];
 
+            // uohd: partly blocking items don't block a fine step landing beside their footprint.
+            if (itemData.Impassable && !Server.Movement.Movement.ItemBlocks(check.ID & TileData.MaxItemValue, x, y))
+            {
+                continue;
+            }
+
             if (itemData.ImpassableSurface)
             {
                 var checkZ = check.Z;
@@ -207,6 +213,11 @@ public class MovementImpl : IMovementImpl
             var item = items[i];
             var itemID = item.ItemID & TileData.MaxItemValue;
             var itemData = TileData.ItemTable[itemID];
+
+            if (itemData.Impassable && !Server.Movement.Movement.ItemBlocks(itemID, x, y))
+            {
+                continue;
+            }
 
             if (itemData.ImpassableSurface)
             {

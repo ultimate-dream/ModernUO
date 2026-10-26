@@ -4548,6 +4548,14 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
             if (tileDx == 0 && tileDy == 0)
             {
+                // Within the tile only the footprints of partly blocking items on it apply (a body
+                // already inside one may move, so it can't be stuck).
+                if (!CalcMoves.CanStandFine(m_Map, oldLocation, newSubX, newSubY) &&
+                    CalcMoves.CanStandFine(m_Map, oldLocation, _subX, _subY))
+                {
+                    return false;
+                }
+
                 if (!CanFineStepInTile(d))
                 {
                     return false;
@@ -4559,10 +4567,23 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             {
                 // A diagonal fine step may cross only one tile edge, so the tile step can be cardinal.
                 var tileDir = GetDirectionFromDelta(tileDx, tileDy) | (d & Direction.Running);
+                int targetX = oldLocation.m_X, targetY = oldLocation.m_Y;
+                CalcMoves.Offset(tileDir, ref targetX, ref targetY);
 
-                if (!CanMove(tileDir, oldLocation, out newLocation))
+                // Impassable items on the next tile whose footprint leaves the landing cell free
+                // don't block the step.
+                CalcMoves.SetFineTarget(targetX, targetY, newSubX, newSubY);
+
+                try
                 {
-                    return false;
+                    if (!CanMove(tileDir, oldLocation, out newLocation))
+                    {
+                        return false;
+                    }
+                }
+                finally
+                {
+                    CalcMoves.ClearFineTarget();
                 }
             }
 
