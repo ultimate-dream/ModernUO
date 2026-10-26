@@ -24,7 +24,8 @@ public static class OutgoingEntityPackets
 {
     public const int OPLPacketLength = 9;
     public const int RemoveEntityLength = 5;
-    public const int MaxWorldEntityPacketLength = 26;
+    // 26-byte High Seas form plus the uohd tail: sub-tile position, model ID, fine facing.
+    public const int MaxWorldEntityPacketLength = 30;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CreateOPLInfo(Span<byte> buffer, Item item) =>
@@ -85,7 +86,11 @@ public static class OutgoingEntityPackets
         ns.Send(buffer);
     }
 
-    public static int CreateWorldEntity(Span<byte> buffer, IEntity entity, bool isHS)
+    /// <param name="uohdFields">
+    ///     Append the uohd tail to the High Seas form. Only standalone 0xF3 packets carry it: the
+    ///     client cannot size records bundled in 0xF7, so callers building 0xF7 pass false.
+    /// </param>
+    public static int CreateWorldEntity(Span<byte> buffer, IEntity entity, bool isHS, bool uohdFields = true)
     {
         if (buffer[0] != 0)
         {
@@ -146,6 +151,34 @@ public static class OutgoingEntityPackets
         if (isHS)
         {
             writer.Write((short)0);
+
+            if (uohdFields)
+            {
+                switch (entity)
+                {
+                    case Item i:
+                        {
+                            writer.Write(i.PackedSubPosition);
+                            writer.Write(i.ModelID);
+                            writer.Write(i.FineFacing);
+                            break;
+                        }
+                    case Mobile m:
+                        {
+                            writer.Write(m.PackedSubPosition);
+                            writer.Write((ushort)0);
+                            writer.Write((byte)m.FineFacing);
+                            break;
+                        }
+                    default:
+                        {
+                            writer.Write(Mobile.FineCenterPacked);
+                            writer.Write((ushort)0);
+                            writer.Write(Item.FineFacingNone);
+                            break;
+                        }
+                }
+            }
         }
 
         return writer.Position;

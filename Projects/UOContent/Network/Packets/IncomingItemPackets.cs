@@ -26,7 +26,8 @@ public static class IncomingItemPackets
     public static unsafe void Configure()
     {
         IncomingPackets.Register(0x07, 7, true, &LiftReq);
-        IncomingPackets.Register(new ContainerGridPacketHandler(0x08, 14, &DropReq));
+        // uohd: container-grid (6.0.1.7+) clients append the grid index and a fine sub-tile position.
+        IncomingPackets.Register(new ContainerGridPacketHandler(0x08, 14, &DropReq, gridExtraLength: 2));
         IncomingPackets.Register(0x13, 10, true, &EquipReq);
         IncomingPackets.Register(0xEC, 0, false, &EquipMacro);
         IncomingPackets.Register(0xED, 0, false, &UnequipMacro);
@@ -68,10 +69,11 @@ public static class IncomingItemPackets
 
     public static void DropReq(NetState state, SpanReader reader)
     {
-        reader.ReadInt32(); // serial, ignored
+        var serial = (Serial)reader.ReadUInt32();
         int x = reader.ReadInt16();
         int y = reader.ReadInt16();
         int z = reader.ReadSByte();
+        var packedSub = -1;
 
         if (state.ContainerGridLines)
         {
@@ -80,10 +82,38 @@ public static class IncomingItemPackets
 
         var dest = (Serial)reader.ReadUInt32();
 
+        if (state.ContainerGridLines)
+        {
+            packedSub = reader.ReadByte(); // uohd fine sub-tile position for ground drops
+        }
+
         var loc = new Point3D(x, y, z);
 
         var from = state.Mobile;
 
+        // The dropped item picks up the requested sub-position if this drop moves it into the world.
+        var dropped = packedSub >= 0 ? World.FindItem(serial) : null;
+
+        if (dropped != null)
+        {
+            dropped.FineDropRequest = packedSub;
+        }
+
+        try
+        {
+            DropItemTo(from, loc, dest);
+        }
+        finally
+        {
+            if (dropped != null)
+            {
+                dropped.FineDropRequest = -1;
+            }
+        }
+    }
+
+    private static void DropItemTo(Mobile from, Point3D loc, Serial dest)
+    {
         if (dest.IsMobile)
         {
             from.Drop(World.FindMobile(dest), loc);

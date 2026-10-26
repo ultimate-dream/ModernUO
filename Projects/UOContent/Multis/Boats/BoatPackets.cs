@@ -114,7 +114,7 @@ public static class BoatPackets
             }
 
             var buffer = builder.GetSpan(OutgoingEntityPackets.MaxWorldEntityPacketLength).InitializePacket();
-            var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true);
+            var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true, uohdFields: false);
             builder.Advance(bytesWritten);
         }
 

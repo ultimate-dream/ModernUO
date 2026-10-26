@@ -21,7 +21,8 @@ public static class IncomingMovementPackets
 {
     public static unsafe void Configure()
     {
-        IncomingPackets.Register(0x02, 7, true, &MovementReq);
+        // uohd: 7 standard bytes plus the fine step length and 16-way direction.
+        IncomingPackets.Register(0x02, 9, true, &MovementReq);
         // Not used by OSI, and interferes with ClassicUO/Razor protocol extensions
         // IncomingPackets.Register(0xF0, 0, true, NewMovementReq);
         // IncomingPackets.Register(0xF1, 9, true, TimeSyncReq);
@@ -92,8 +93,17 @@ public static class IncomingMovementPackets
         var dir = (Direction)reader.ReadByte();
         int seq = reader.ReadByte();
         var key = reader.ReadUInt32(); // FastWalkStack key - not used (not on EA servers)
+        int fineStep = reader.ReadByte(); // sub-tile units to move, 1..Mobile.FineUnitsPerTile
+        int fineDir = reader.ReadByte();  // 16-way direction, 0..15; dir's legacy direction is fineDir / 2
+
+        if (fineStep is < 1 or > Mobile.FineUnitsPerTile || fineDir >= Mobile.FineFacingCount)
+        {
+            state.SendMovementRej(seq, from);
+            state.ResetMovementState();
+            return;
+        }
 
         // Delegate to MovementThrottle which has full context for timing validation
-        MovementThrottle.ValidateAndQueueMovement(state, from, dir, seq);
+        MovementThrottle.ValidateAndQueueMovement(state, from, dir, seq, fineDir, fineStep);
     }
 }

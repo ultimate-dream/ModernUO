@@ -24,7 +24,8 @@ public static class OutgoingMobilePackets
 {
     public const int BondedStatusPacketLength = 11;
     public const int DeathAnimationPacketLength = 13;
-    public const int MobileMovingPacketLength = 17;
+    // Standard 17 bytes plus the uohd fine sub-tile position and 16-way facing.
+    public const int MobileMovingPacketLength = 19;
 
     // Mobile Moving Packet plus 2 bytes for regular/stygian flags
     public const int MobileMovingPacketCacheByteLength = MobileMovingPacketLength + 2;
@@ -117,6 +118,9 @@ public static class OutgoingMobilePackets
             writer.Write((sbyte)loc.m_Z);
             writer.Write((byte)m.Direction);
             writer.Write((short)hue);
+            writer.Seek(2, SeekOrigin.Current); // packet flags and notoriety, set below per viewer
+            writer.Write(m.PackedSubPosition);
+            writer.Write((byte)m.FineFacing);
         }
 
         buffer[15] = packetFlags;
@@ -154,12 +158,17 @@ public static class OutgoingMobilePackets
         // Cache the packet flags for regular/stygian if the packet hasn't been built yet
         if (cache[0] == 0)
         {
-            cache[17] = (byte)target.GetPacketFlags(false);
-            cache[18] = (byte)target.GetPacketFlags(true);
+            cache[MobileMovingPacketLength] = (byte)target.GetPacketFlags(false);
+            cache[MobileMovingPacketLength + 1] = (byte)target.GetPacketFlags(true);
         }
 
-        CreateMobileMoving(cache, target, noto, ns.StygianAbyss ? cache[18] : cache[17]);
-        ns.Send(cache[..17]);
+        CreateMobileMoving(
+            cache,
+            target,
+            noto,
+            ns.StygianAbyss ? cache[MobileMovingPacketLength + 1] : cache[MobileMovingPacketLength]
+        );
+        ns.Send(cache[..MobileMovingPacketLength]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -582,7 +591,8 @@ public static class OutgoingMobilePackets
             return;
         }
 
-        var writer = new SpanWriter(stackalloc byte[19]);
+        // Standard 19 bytes plus the uohd fine sub-tile position and 16-way facing.
+        var writer = new SpanWriter(stackalloc byte[21]);
         writer.Write((byte)0x20); // Packet ID
         writer.Write(m.Serial);
         writer.Write((short)m.Body);
@@ -594,6 +604,8 @@ public static class OutgoingMobilePackets
         writer.Write((short)0);
         writer.Write((byte)m.Direction);
         writer.Write((sbyte)m.Z);
+        writer.Write(m.PackedSubPosition);
+        writer.Write((byte)m.FineFacing);
 
         ns.Send(writer.Span);
     }
@@ -609,7 +621,8 @@ public static class OutgoingMobilePackets
         layers.Clear();
 
         var eq = beheld.Items;
-        var maxLength = 23 + (eq.Count + 2) * 9;
+        // + 2 for the uohd fine sub-tile position and 16-way facing.
+        var maxLength = 25 + (eq.Count + 2) * 9;
         var writer = new SpanWriter(stackalloc byte[maxLength]);
         writer.Write((byte)0x78); // Packet ID
         writer.Seek(2, SeekOrigin.Current);
@@ -629,6 +642,8 @@ public static class OutgoingMobilePackets
         writer.Write((short)hue);
         writer.Write((byte)beheld.GetPacketFlags(sa));
         writer.Write((byte)Notoriety.Compute(beholder, beheld));
+        writer.Write(beheld.PackedSubPosition);
+        writer.Write((byte)beheld.FineFacing);
 
         for (var i = 0; i < eq.Count; ++i)
         {

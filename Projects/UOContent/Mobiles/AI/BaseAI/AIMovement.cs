@@ -127,10 +127,21 @@ public abstract partial class BaseAI
 
     public virtual MoveResult DoMoveImpl(Direction d, bool badStateOk)
     {
+        // Idle wandering never delays a purposeful move: abandon a drift still in progress.
+        if (_wandering && _fineStepTimerToken.Running)
+        {
+            _fineStepTimerToken.Cancel();
+            NextMove = Core.TickCount;
+        }
+
+        _wandering = false;
+
         if (IsInBadState() || !CanMoveNow(out _))
         {
             return MoveResult.BadState;
         }
+
+        _fineStepTimerToken.Cancel();
 
         d = (d & Direction.Mask) | (ShouldRun() ? Direction.Running : 0);
 
@@ -142,22 +153,17 @@ public abstract partial class BaseAI
         Mobile.Pushing = false;
         var mobDirection = Mobile.Direction;
 
-        if (TryMove(d))
-        {
-            // Obeying pets are paced by their order handlers.
-            if (!IsObeyingMoveOrder())
-            {
-                if (Mobile.Warmode || Mobile.Combatant != null)
-                {
-                    Mobile.SetCurrentSpeedToActive();
-                }
-                else
-                {
-                    Mobile.SetCurrentSpeedToPassive();
-                }
-            }
+        // The first fine step goes just far enough to enter the next tile, so the tile changes on
+        // this call as the tile-based AI (approach progress, pathing) expects; the rest of the tile
+        // follows in timed sub-steps.
+        var fineDir = (int)(d & Direction.Mask) * 2;
+        var first = UnitsToNextTile(d);
 
+        if (TryMoveFine(d, fineDir, first))
+        {
+            UpdateSpeedAfterMove();
             ConsumeMoveBudget();
+            StartFineSteps(d, fineDir, Server.Mobile.FineUnitsPerTile - first, first);
 
             return MoveResult.Success;
         }
@@ -171,14 +177,152 @@ public abstract partial class BaseAI
         return HandleBlockedMovement(d);
     }
 
-    private bool TryMove(Direction d)
+    // uohd: creatures cover each tile in fine (sub-tile) steps. The AI still decides one tile per
+    // move: DoMoveImpl takes the step that enters the next tile, and _fineStepTimerToken takes the
+    // rest in steps of up to this many units, each timed by the length of the one before, so the
+    // client sees smooth sub-tile motion at the creature's speed.
+    public static int FineStep { get; set; } = 4;
+
+    // Shortest idle wander drift, in sub-tile units; the longest is a full tile.
+    public static int WanderMinUnits { get; set; } = 2;
+
+    private TimerExecutionToken _fineStepTimerToken;
+    private int _fineStepUnitsLeft;
+
+    // Whether _fineStepTimerToken is finishing an idle wander drift (vs. a purposeful tile move).
+    private bool _wandering;
+
+    private void UpdateSpeedAfterMove()
+    {
+        // Obeying pets are paced by their order handlers.
+        if (IsObeyingMoveOrder())
+        {
+            return;
+        }
+
+        if (Mobile.Warmode || Mobile.Combatant != null)
+        {
+            Mobile.SetCurrentSpeedToActive();
+        }
+        else
+        {
+            Mobile.SetCurrentSpeedToPassive();
+        }
+    }
+
+    // Shortest fine step (1..FineUnitsPerTile) in legacy direction d that enters the next tile.
+    private int UnitsToNextTile(Direction d)
+    {
+        int dx = 0, dy = 0;
+        Moves.Offset(d, ref dx, ref dy);
+
+        var units = Math.Max(UnitsToEdge(Mobile.SubX, dx), UnitsToEdge(Mobile.SubY, dy));
+
+        return Math.Clamp(units, 1, Server.Mobile.FineUnitsPerTile);
+    }
+
+    private static int UnitsToEdge(int sub, int delta) =>
+        delta switch
+        {
+            < 0 => sub + 1,
+            > 0 => Server.Mobile.FineUnitsPerTile - sub,
+            _   => 0
+        };
+
+    private bool TryMoveFine(Direction d, int fineDir, int units)
     {
         MoveImpl.IgnoreMovableImpassables = Mobile.CanMoveOverObstacles && !Mobile.CanDestroyObstacles;
 
-        var result = Mobile.Move(d);
+        var result = Mobile.MoveFine(d, fineDir, units);
 
         MoveImpl.IgnoreMovableImpassables = false;
         return result;
+    }
+
+    // Takes the rest of a move after its first fine step: `units` more sub-tile units in 16-way
+    // direction fineDir, in steps of up to FineStep units.
+    private void StartFineSteps(Direction d, int fineDir, int units, int firstStep)
+    {
+        _fineStepUnitsLeft = units;
+        ScheduleFineStep(d, fineDir, firstStep);
+    }
+
+    // Each step waits out the previous one's share of the step delay, so a long first step (to
+    // enter the next tile) is followed by a proportionally longer pause; the client animates each
+    // step over the same proportional duration.
+    private void ScheduleFineStep(Direction d, int fineDir, int previousStep)
+    {
+        if (_fineStepUnitsLeft <= 0)
+        {
+            return;
+        }
+
+        var delay = TimeSpan.FromMilliseconds(
+            Math.Max(1, EffectiveStepDelay() * 1000 * previousStep / Server.Mobile.FineUnitsPerTile)
+        );
+
+        Timer.StartTimer(delay, () => FineStepTick(d, fineDir), out _fineStepTimerToken);
+    }
+
+    private void FineStepTick(Direction d, int fineDir)
+    {
+        if (IsInBadState())
+        {
+            return;
+        }
+
+        // Keep facing the step direction so Move() steps instead of turning.
+        if (Mobile.FineFacing != fineDir)
+        {
+            Mobile.SetFineFacing(fineDir);
+        }
+
+        var step = Math.Min(FineStep, _fineStepUnitsLeft);
+        _fineStepUnitsLeft -= step;
+
+        if (TryMoveFine(d, fineDir, step))
+        {
+            ScheduleFineStep(d, fineDir, step);
+        }
+    }
+
+    /// <summary>
+    ///     Idle wander step: a fine move of a random distance (WanderMinUnits up to one tile) in 16-way
+    ///     direction <paramref name="fineDir" />, so wandering creatures come to rest anywhere inside
+    ///     tiles instead of always on tile centers. Pursuit and pathing keep whole-tile moves.
+    /// </summary>
+    public virtual bool DoWanderMove(int fineDir)
+    {
+        if (IsInBadState() || !CanMoveNow(out _))
+        {
+            return false;
+        }
+
+        _fineStepTimerToken.Cancel();
+
+        var units = Utility.RandomMinMax(WanderMinUnits, Server.Mobile.FineUnitsPerTile);
+        var d = (Direction)(fineDir >> 1) | (ShouldRun() ? Direction.Running : 0);
+
+        Mobile.SetFineFacing(fineDir);
+        Mobile.Pushing = false;
+
+        var first = Math.Min(FineStep, units);
+
+        if (!TryMoveFine(d, fineDir, first))
+        {
+            return false;
+        }
+
+        UpdateSpeedAfterMove();
+
+        // Pace by the distance covered, as a whole-tile move paces by a tile.
+        NextMove = Core.TickCount +
+                   Math.Max(50, (long)(EffectiveStepDelay() * 1000 * units / Server.Mobile.FineUnitsPerTile));
+
+        StartFineSteps(d, fineDir, units - first, first);
+        _wandering = true;
+
+        return true;
     }
 
     private bool IsInBadState() =>

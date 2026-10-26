@@ -400,6 +400,11 @@ public static class Add
                         if (built is Item item)
                         {
                             item.MoveToWorld(new Point3D(x, y, z), map);
+
+                            if (item is IPlacedByCommand placed)
+                            {
+                                placed.OnPlacedBy(from);
+                            }
                         }
                         else if (built is Mobile m)
                         {

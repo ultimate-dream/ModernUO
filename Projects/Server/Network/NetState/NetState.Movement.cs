@@ -42,6 +42,10 @@ public partial class NetState
     {
         public Direction Direction;
         public int Sequence;
+
+        // uohd: 16-way direction (0..15) and sub-tile step length (1..16) of the request.
+        public int FineDirection;
+        public int FineStep;
     }
 
     // Movement history record for rate calculation (8 bytes, cache-aligned)

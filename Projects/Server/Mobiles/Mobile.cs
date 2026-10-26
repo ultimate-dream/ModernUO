@@ -308,6 +308,11 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     private string m_Language;
     private int m_LightLevel;
     private Point3D m_Location;
+    private byte _subX = FineCenter;
+    private byte _subY = FineCenter;
+    private byte _fineFacing;
+    private int _fineStepRequest;
+    private int _fineDirectionRequest = -1;
     private TimerExecutionToken _logoutTimerToken;
     private Timer m_ManaTimer, m_HitsTimer, m_StamTimer;
 
@@ -2606,6 +2611,8 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             return;
         }
 
+        ResetSubPosition();
+
         if (m_Map == map)
         {
             SetLocation(newLocation, true);
@@ -4126,6 +4133,196 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         return true;
     }
 
+    // uohd fine (sub-tile) positioning and 16-way facing. Mirrored bit for bit by the uohd
+    // ClassicUO client, which predicts every step locally.
+    //
+    // Mobiles carry a position on a 16x16 grid inside their tile, sent packed into one byte
+    // ((SubX << 4) | SubY); FineCenter is the tile center. The tile Location stays authoritative
+    // for all game logic.
+    //
+    // FineFacing is 0..15 clockwise from north, so even values are the legacy Directions
+    // (fine = direction * 2) and an odd value's legacy Direction is the counter-clockwise
+    // neighbour (fine / 2).
+    public const int FineUnitsPerTile = 16;
+    public const byte FineCenter = 8;
+    public const byte FineCenterPacked = (FineCenter << 4) | FineCenter;
+    public const int FineFacingCount = 16;
+
+    public int SubX => _subX;
+    public int SubY => _subY;
+    public byte PackedSubPosition => (byte)((_subX << 4) | _subY);
+
+    public virtual bool UsesFinePosition => true;
+
+    /// <summary>
+    ///     16-way facing, kept consistent with Direction: when anything changes Direction without a
+    ///     fine move, this falls back to Direction * 2.
+    /// </summary>
+    public int FineFacing
+    {
+        get
+        {
+            var dir = (int)(m_Direction & Direction.Mask);
+            return _fineFacing >> 1 == dir ? _fineFacing : dir * 2;
+        }
+    }
+
+    /// <summary>
+    ///     Turns to a 16-way facing directly (the legacy Direction becomes fine / 2), keeping the
+    ///     running flag. Lets AI step in an odd direction without spending a move on the turn.
+    /// </summary>
+    public void SetFineFacing(int fine)
+    {
+        fine &= FineFacingCount - 1;
+        Direction = (Direction)(fine >> 1) | (m_Direction & Direction.Running);
+        _fineFacing = (byte)fine;
+    }
+
+    // Sub-tile distance (1..FineUnitsPerTile) of the Move() in progress; full tile otherwise.
+    private int FineStep => _fineStepRequest > 0 ? _fineStepRequest : FineUnitsPerTile;
+
+    private int GetRequestedFineDirection(Direction d) =>
+        _fineDirectionRequest >= 0 ? _fineDirectionRequest : (int)(d & Direction.Mask) * 2;
+
+    public void ResetSubPosition()
+    {
+        _subX = FineCenter;
+        _subY = FineCenter;
+    }
+
+    /// <summary>
+    ///     Moves fineStep sub-tile units in 16-way direction fineDir. <paramref name="d" /> carries
+    ///     the running flag; its legacy direction is replaced by fineDir / 2.
+    /// </summary>
+    public bool MoveFine(Direction d, int fineDir, int fineStep)
+    {
+        _fineDirectionRequest = fineDir;
+        _fineStepRequest = fineStep;
+
+        try
+        {
+            return Move(d);
+        }
+        finally
+        {
+            _fineDirectionRequest = -1;
+            _fineStepRequest = 0;
+        }
+    }
+
+    /// <summary>
+    ///     Movement cost of a fine move, for throttling before the move runs.
+    /// </summary>
+    public int GetMoveDelay(Direction d, int fineDir, int fineStep)
+    {
+        _fineDirectionRequest = fineDir;
+        _fineStepRequest = fineStep;
+
+        try
+        {
+            return GetMoveDelay(d);
+        }
+        finally
+        {
+            _fineDirectionRequest = -1;
+            _fineStepRequest = 0;
+        }
+    }
+
+    // Cost of the pending move, scaled by the fraction of a tile it covers. A request whose
+    // 16-way direction differs from the facing only turns; a turn between two fine facings of the
+    // same legacy direction costs what any turn costs.
+    private int GetMoveDelay(Direction d)
+    {
+        if (GetRequestedFineDirection(d) != FineFacing)
+        {
+            return (d & Direction.Mask) != (m_Direction & Direction.Mask) ? ComputeMovementSpeed(d) : CalcMoves.TurnDelay;
+        }
+
+        var delay = ComputeMovementSpeed(d);
+
+        return UsesFinePosition ? Math.Max(1, delay * FineStep / FineUnitsPerTile) : delay;
+    }
+
+    /// <summary>
+    ///     Sub-tile delta of a fine step. Even directions move step units along both axes of their
+    ///     legacy direction; odd ones average their two neighbours (full step on the major axis,
+    ///     half on the minor), keeping UO's Chebyshev step length in exact integers.
+    /// </summary>
+    public static void GetFineStepDelta(int fineDir, int step, out int dx, out int dy)
+    {
+        int ax = 0, ay = 0;
+        CalcMoves.Offset((Direction)(fineDir >> 1), ref ax, ref ay);
+
+        if ((fineDir & 1) == 0)
+        {
+            dx = ax * step;
+            dy = ay * step;
+            return;
+        }
+
+        int bx = 0, by = 0;
+        CalcMoves.Offset((Direction)(((fineDir >> 1) + 1) & 7), ref bx, ref by);
+
+        dx = (ax + bx) * step / 2;
+        dy = (ay + by) * step / 2;
+    }
+
+    public static Direction GetDirectionFromDelta(int dx, int dy) =>
+        (dx, dy) switch
+        {
+            (> 0, < 0) => Direction.Right,
+            (> 0, > 0) => Direction.Down,
+            (> 0, _)   => Direction.East,
+            (< 0, < 0) => Direction.Up,
+            (< 0, > 0) => Direction.Left,
+            (< 0, _)   => Direction.West,
+            (_, < 0)   => Direction.North,
+            _          => Direction.South
+        };
+
+    // Advances the sub-tile position by the pending fine step; returns the tile delta (-1..1 per
+    // axis) the step crosses into, or 0,0 if it stays in the tile.
+    private void ComputeFineStep(int fineDir, out int newSubX, out int newSubY, out int tileDx, out int tileDy)
+    {
+        GetFineStepDelta(fineDir, FineStep, out var dx, out var dy);
+
+        var fx = _subX + dx;
+        var fy = _subY + dy;
+
+        tileDx = fx < 0 ? -1 : fx >= FineUnitsPerTile ? 1 : 0;
+        tileDy = fy < 0 ? -1 : fy >= FineUnitsPerTile ? 1 : 0;
+
+        newSubX = fx - tileDx * FineUnitsPerTile;
+        newSubY = fy - tileDy * FineUnitsPerTile;
+    }
+
+    // A fine step that stays inside the current tile: the mobile-state checks of CanMove, without
+    // the terrain, item and region ones that only concern entering a tile.
+    private bool CanFineStepInTile(Direction d)
+    {
+        if (m_Spell?.OnCasterMoving(d) == false)
+        {
+            return false;
+        }
+
+        if (m_Paralyzed || m_Frozen)
+        {
+            SendLocalizedMessage(500111); // You are frozen and can not move.
+
+            return false;
+        }
+
+        if (!InternalOnMove(d))
+        {
+            return false;
+        }
+
+        LastMoveTime = Core.TickCount;
+
+        return true;
+    }
+
     public virtual bool CheckMovement(Direction d, out int newZ) => CalcMoves.CheckMovement(this, d, out newZ);
 
     private bool CanMove(Direction d, Point3D oldLocation, out Point3D newLocation)
@@ -4337,12 +4534,36 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         var oldLocation = m_Location;
         Point3D newLocation;
 
-        if ((m_Direction & Direction.Mask) == (d & Direction.Mask))
+        // Resolve the 16-way direction and keep the legacy Direction (fine / 2) in step with it.
+        var fineDir = GetRequestedFineDirection(d);
+        d = (d & ~Direction.Mask) | (Direction)(fineDir >> 1);
+
+        int newSubX = _subX, newSubY = _subY;
+        var stepped = FineFacing == fineDir;
+
+        if (stepped)
         {
             // We are actually moving (not just a direction change)
-            if (!CanMove(d, oldLocation, out newLocation))
+            ComputeFineStep(fineDir, out newSubX, out newSubY, out var tileDx, out var tileDy);
+
+            if (tileDx == 0 && tileDy == 0)
             {
-                return false;
+                if (!CanFineStepInTile(d))
+                {
+                    return false;
+                }
+
+                newLocation = oldLocation;
+            }
+            else
+            {
+                // A diagonal fine step may cross only one tile edge, so the tile step can be cardinal.
+                var tileDir = GetDirectionFromDelta(tileDx, tileDy) | (d & Direction.Running);
+
+                if (!CanMove(tileDir, oldLocation, out newLocation))
+                {
+                    return false;
+                }
             }
 
             DisruptiveAction();
@@ -4354,7 +4575,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
         if (m_NetState != null)
         {
-            var cost = ComputeMovementSpeed(d);
+            var cost = GetMoveDelay(d);
             var now = Core.TickCount;
             var delta = now - m_NetState._nextMovementTime;
 
@@ -4383,8 +4604,14 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             m_NetState.SendMovementAck(m_NetState.Sequence, this);
         }
 
+        // A fine step inside the tile is not a location change for game logic.
+        var stepInTile = newLocation == oldLocation && (newSubX != _subX || newSubY != _subY);
+
         SetLocation(newLocation, false);
         SetDirection(d);
+        _fineFacing = (byte)fineDir;
+        _subX = (byte)newSubX;
+        _subY = (byte)newSubY;
 
         if (m_Map != null)
         {
@@ -4435,14 +4662,30 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
             while (moveQueue.Count > 0)
             {
-                moveQueue.Dequeue().OnMovement(this, oldLocation);
+                var entity = moveQueue.Dequeue();
+
+                if (!stepInTile)
+                {
+                    entity.OnMovement(this, oldLocation);
+                }
             }
         }
 
         OnAfterMove(oldLocation);
 
+        if (stepped)
+        {
+            FineMoved?.Invoke(this);
+        }
+
         return true;
     }
+
+    /// <summary>
+    ///     Raised after every Move() that changed a mobile's (fine) position, including steps inside a
+    ///     tile, which are not location changes for OnMovement. Used by uohd physics for contact.
+    /// </summary>
+    public static event Action<Mobile> FineMoved;
 
     public virtual void OnAfterMove(Point3D oldLocation)
     {
@@ -7355,6 +7598,11 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         if (Deleted)
         {
             return;
+        }
+
+        if (isTeleport)
+        {
+            ResetSubPosition();
         }
 
         var oldLocation = m_Location;

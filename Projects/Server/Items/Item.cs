@@ -218,6 +218,8 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     private Layer m_Layer;
 
     private Point3D m_Location;
+    private byte _subPosition = Mobile.FineCenterPacked;
+    private int _fineDropRequest = -1;
     private LootType m_LootType;
     private Map m_Map;
     private IEntity m_Parent; // Mobile, Item, or null=World
@@ -887,7 +889,10 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
     public virtual void Serialize(IGenericWriter writer)
     {
-        writer.Write(11); // version
+        writer.Write(12); // version
+
+        // 12: uohd fine sub-tile position
+        writer.Write(_subPosition);
 
         var flags = SaveFlag.None;
 
@@ -1174,6 +1179,51 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     /// <summary>
     ///     Moves the Item to a given <paramref name="location" /> and <paramref name="map" />.
     /// </summary>
+    /// <summary>
+    ///     uohd fine (sub-tile) position, packed as (SubX &lt;&lt; 4) | SubY; see Mobile's fine
+    ///     positioning for the grid. Only meaningful for items in the world.
+    /// </summary>
+    public byte PackedSubPosition => _subPosition;
+
+    /// <summary>
+    ///     Places a world item at a tile and fine sub-position, e.g. as physics moves it. A sub-position
+    ///     change alone sends nothing: clients follow such items through their own updates.
+    /// </summary>
+    public void SetFineLocation(Point3D location, byte packedSub)
+    {
+        _subPosition = packedSub;
+
+        if (location != m_Location)
+        {
+            Location = location;
+        }
+    }
+
+    /// <summary>
+    ///     Packed sub-tile position the next MoveToWorld() should use, or -1 for the tile center.
+    ///     Set by the drop request handler for the duration of a single drop.
+    /// </summary>
+    public int FineDropRequest
+    {
+        get => _fineDropRequest;
+        set => _fineDropRequest = value;
+    }
+
+    public const byte FineFacingNone = 0xFF;
+    public const int FineFacingCount = 16;
+
+    /// <summary>
+    ///     Client-side 3D model drawn instead of the item's art while it lies in the world (0 = none).
+    ///     IDs are shared with the uohd client's Geometry.Models registry: 1 = Cube.
+    /// </summary>
+    public virtual ushort ModelID => 0;
+
+    /// <summary>
+    ///     Facing in FineFacingCount steps clockwise from north, used to rotate the item's model;
+    ///     FineFacingNone otherwise.
+    /// </summary>
+    public virtual byte FineFacing => FineFacingNone;
+
     public void MoveToWorld(Point3D location, Map map)
     {
         if (Deleted)
@@ -1183,6 +1233,8 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
         var oldLocation = GetWorldLocation();
         var oldRealLocation = m_Location;
+
+        _subPosition = _fineDropRequest >= 0 ? (byte)_fineDropRequest : Mobile.FineCenterPacked;
 
         // Register at the end instead: CanDecay() reads parent, map and location, none of which
         // are final yet.
@@ -2183,6 +2235,9 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
     public void Bounce(Mobile from)
     {
+        // A refused drop bounces back to where the item came from, not to the requested spot.
+        _fineDropRequest = -1;
+
         m_Parent?.RemoveItem(this);
         m_Parent = null;
 
@@ -2845,6 +2900,11 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
         switch (version)
         {
+            case 12:
+                {
+                    _subPosition = reader.ReadByte();
+                    goto case 11;
+                }
             case 11:
             case 10:
             case 9:

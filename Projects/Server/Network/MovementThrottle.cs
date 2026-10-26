@@ -116,7 +116,9 @@ public static class MovementThrottle
     /// Called from MovementReq packet handler. Validates timing and either
     /// executes the movement immediately or queues it for later execution.
     /// </summary>
-    public static void ValidateAndQueueMovement(NetState ns, Mobile mobile, Direction dir, int seq)
+    public static void ValidateAndQueueMovement(
+        NetState ns, Mobile mobile, Direction dir, int seq, int fineDir, int fineStep
+    )
     {
         if (mobile?.Deleted != false)
         {
@@ -126,7 +128,7 @@ public static class MovementThrottle
         // Staff bypass all throttling; also bypass when speedhack detection is disabled
         if (mobile.AccessLevel > AccessLevel.Player || !ServerFeatureFlags.SpeedhackDetection)
         {
-            ExecuteMovement(ns, mobile, dir, seq);
+            ExecuteMovement(ns, mobile, dir, seq, fineDir, fineStep);
             return;
         }
 
@@ -146,7 +148,7 @@ public static class MovementThrottle
         ns.MaybeSendRttProbe();
 
         // Calculate movement cost - this has FULL CONTEXT (mounted, running, direction change)
-        var cost = mobile.ComputeMovementSpeed(dir);
+        var cost = mobile.GetMoveDelay(dir, fineDir, fineStep);
 
         // Record movement in history for rate analysis (do this early, before any returns)
         RecordMovement(ns, now, cost, dir, mobile);
@@ -167,7 +169,7 @@ public static class MovementThrottle
         // If there are already queued movements, add to queue to maintain order
         if (ns._hasQueuedMovements)
         {
-            QueueMovement(ns, dir, seq);
+            QueueMovement(ns, dir, seq, fineDir, fineStep);
             return;
         }
 
@@ -198,7 +200,7 @@ public static class MovementThrottle
                 }
 
                 // Execute immediately since credit covers it
-                ExecuteMovement(ns, mobile, dir, seq);
+                ExecuteMovement(ns, mobile, dir, seq, fineDir, fineStep);
                 return;
             }
 
@@ -211,7 +213,7 @@ public static class MovementThrottle
             }
 
             // Credit exhausted - must queue
-            QueueMovement(ns, dir, seq);
+            QueueMovement(ns, dir, seq, fineDir, fineStep);
             return;
         }
 
@@ -231,15 +233,15 @@ public static class MovementThrottle
         }
 
         // Execute immediately
-        ExecuteMovement(ns, mobile, dir, seq);
+        ExecuteMovement(ns, mobile, dir, seq, fineDir, fineStep);
     }
 
     /// <summary>
     /// Executes a single movement and updates state.
     /// </summary>
-    private static void ExecuteMovement(NetState ns, Mobile mobile, Direction dir, int seq)
+    private static void ExecuteMovement(NetState ns, Mobile mobile, Direction dir, int seq, int fineDir, int fineStep)
     {
-        if (!mobile.Move(dir))
+        if (!mobile.MoveFine(dir, fineDir, fineStep))
         {
             if (ns._movementLogging)
             {
@@ -272,7 +274,7 @@ public static class MovementThrottle
     /// <summary>
     /// Queues a movement for later execution.
     /// </summary>
-    private static void QueueMovement(NetState ns, Direction dir, int seq)
+    private static void QueueMovement(NetState ns, Direction dir, int seq, int fineDir, int fineStep)
     {
         // Lazy initialize queue
         ns._movementQueue ??= new Queue<NetState.QueuedMovement>(_hardQueueLimit);
@@ -289,7 +291,9 @@ public static class MovementThrottle
         ns._movementQueue.Enqueue(new NetState.QueuedMovement
         {
             Direction = dir,
-            Sequence = seq
+            Sequence = seq,
+            FineDirection = fineDir,
+            FineStep = fineStep
         });
 
         ns._hasQueuedMovements = true;
@@ -381,7 +385,7 @@ public static class MovementThrottle
             }
 
             // Execute the move
-            if (!mobile.Move(movement.Direction))
+            if (!mobile.MoveFine(movement.Direction, movement.FineDirection, movement.FineStep))
             {
                 if (ns._movementLogging)
                 {
@@ -430,7 +434,7 @@ public static class MovementThrottle
         {
             var movement = ns._movementQueue.Dequeue();
 
-            if (!mobile.Move(movement.Direction))
+            if (!mobile.MoveFine(movement.Direction, movement.FineDirection, movement.FineStep))
             {
                 RejectAndReset(ns, mobile, movement.Sequence);
                 return;

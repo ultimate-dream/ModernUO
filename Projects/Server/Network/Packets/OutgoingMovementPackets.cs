@@ -49,13 +49,16 @@ public static class OutgoingMovementPackets
             return;
         }
 
-        var writer = new SpanWriter(stackalloc byte[8]);
+        // Standard 8 bytes plus the uohd fine sub-tile position and 16-way facing.
+        var writer = new SpanWriter(stackalloc byte[10]);
         writer.Write((byte)0x21); // Packet ID
         writer.Write((byte)seq);
         writer.Write((short)m.X);
         writer.Write((short)m.Y);
         writer.Write((byte)m.Direction);
         writer.Write((sbyte)m.Z);
+        writer.Write(m.PackedSubPosition);
+        writer.Write((byte)m.FineFacing);
 
         ns.Send(writer.Span);
     }

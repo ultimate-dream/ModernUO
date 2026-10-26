@@ -42,7 +42,7 @@ namespace Server.Network
             foreach (var entity in entities)
             {
                 buffer.InitializePacket();
-                var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true);
+                var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true, uohdFields: false);
                 builder.Advance(bytesWritten);
             }
 

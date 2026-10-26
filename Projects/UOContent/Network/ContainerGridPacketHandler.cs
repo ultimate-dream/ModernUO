@@ -19,10 +19,12 @@ namespace Server.Network;
 
 public unsafe class ContainerGridPacketHandler : PacketHandler
 {
-    public ContainerGridPacketHandler(int packetID, int length, delegate*<NetState, SpanReader, void> onReceive)
-        : base(packetID, length, true, false, onReceive)
-    {
-    }
+    private readonly int _gridExtraLength;
 
-    public override int GetLength(NetState ns) => base.GetLength(ns) + (ns.ContainerGridLines ? 1 : 0);
+    // gridExtraLength: bytes container-grid clients append (the grid index, plus any uohd fields).
+    public ContainerGridPacketHandler(
+        int packetID, int length, delegate*<NetState, SpanReader, void> onReceive, int gridExtraLength = 1
+    ) : base(packetID, length, true, false, onReceive) => _gridExtraLength = gridExtraLength;
+
+    public override int GetLength(NetState ns) => base.GetLength(ns) + (ns.ContainerGridLines ? _gridExtraLength : 0);
 }

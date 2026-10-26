@@ -33,7 +33,7 @@ public abstract partial class BaseAI
         {
             if (Utility.Random(1 + chanceToNotMove) == 0)
             {
-                DoMove(GetRandomDirection(chanceToDir));
+                DoWanderMove(GetRandomFineDirection(chanceToDir));
             }
         }
     }
@@ -124,6 +124,14 @@ public abstract partial class BaseAI
                 DoMove(Mobile.GetDirectionTo(Mobile.Home));
             }
         }
+    }
+
+    // Same odds of picking a new heading vs. carrying on as GetRandomDirection, over 16 directions.
+    private int GetRandomFineDirection(int chanceToDir)
+    {
+        var randomMove = Utility.Random(Server.Mobile.FineFacingCount * (chanceToDir + 1));
+
+        return randomMove < Server.Mobile.FineFacingCount ? randomMove : Mobile.FineFacing;
     }
 
     private Direction GetRandomDirection(int chanceToDir)
