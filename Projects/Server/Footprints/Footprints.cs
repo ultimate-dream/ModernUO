@@ -18,8 +18,10 @@
 //   { "id": "0x00C8", "name": "stone wall", "rule": "extruded",
 //     "volumes": [ { "for": ["collide", "light", "sort"], "cells": [22 hex rows] } ],
 //     "seat": { "z": 5, "path": [[-9, 0], [9, 0]], "width": 1, "facings": [2, 6] } }
-// A volume gives its cells as 22 hex rows (row y = subY + 11, bit x = subX + 11) or as a "box"
-// [x0, y0, x1, y1] of signed sub-positions, inclusive; several volumes for one purpose add up, and
+// A volume gives its cells as 22 hex rows (row y = subY + 11, bit x = subX + 11), as a "box"
+// [x0, y0, x1, y1] of signed sub-positions, inclusive, or as a "circle" [x, y, r]: the disc of
+// radius r cells around sub-position (x, y), as a body's (a trunk, a lamp post, a barrel: narrow
+// or round things a body should slip around); several volumes for one purpose add up, and
 // an empty one ("cells": []) means the item doesn't count for that purpose at all. "z" [low, high]
 // (relative to the item's z) is optional; tiledata's height applies without it. In an override,
 // "drop": true removes the item's footprint for every purpose (it fills its tile again).
@@ -321,7 +323,7 @@ namespace Uohd.World
         private static uint[] VolumeCells(Dictionary<string, object> volume)
         {
             var rows = new uint[Cells];
-            object cells, box;
+            object cells, box, circle;
 
             if (volume.TryGetValue("cells", out cells) && cells is List<object>)
             {
@@ -343,6 +345,24 @@ namespace Uohd.World
                     for (int x = x0; x <= x1; x++)
                     {
                         rows[y] |= 1u << x;
+                    }
+                }
+            }
+            else if (volume.TryGetValue("circle", out circle) && circle is List<object> && ((List<object>)circle).Count == 3)
+            {
+                var c = (List<object>)circle;
+                int cx = Convert.ToInt32(c[0], CultureInfo.InvariantCulture) - MinSub, cy = Convert.ToInt32(c[1], CultureInfo.InvariantCulture) - MinSub;
+                int r = Math.Max(0, Convert.ToInt32(c[2], CultureInfo.InvariantCulture));
+
+                // Inside when d^2 <= r(r + 1), as a body's disc (radius 1 is a 3x3 square).
+                for (int y = Math.Max(0, cy - r); y <= Math.Min(Cells - 1, cy + r); y++)
+                {
+                    for (int x = Math.Max(0, cx - r); x <= Math.Min(Cells - 1, cx + r); x++)
+                    {
+                        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * (r + 1))
+                        {
+                            rows[y] |= 1u << x;
+                        }
                     }
                 }
             }
