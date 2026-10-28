@@ -1,0 +1,24 @@
+// uohd footprint overrides: hand fixes to footprints.jsonl (generated from the art). Read after it;
+// a record here replaces only the purposes and seat it gives, so one line fixes one thing. Give
+// every fix a reason in a comment. Format: shared/footprints/Footprints.cs. JSON Lines with //
+// and /* */ comments; a record may also span several lines.
+//
+// Examples (not in force):
+//
+//   A wall piece whose collision is right but which shouldn't cast shadows (light passes over it):
+//     { "id": "0x00DD", "volumes": [ { "for": ["light"], "cells": [] } ] }
+//
+//   A box instead of the art's guess (signed sub-positions x0, y0, x1, y1, inclusive):
+//     { "id": "0x0B5E", "volumes": [ { "for": ["collide", "sort"], "box": [-11, 3, 10, 10] } ] }
+//
+//   Back to filling the whole tile for every purpose:
+//     { "id": "0x3048", "drop": true }
+//
+//   Seats: a sitter stays within "width" cells of "path" (signed sub-positions, a polyline; one
+//   point for a chair), "z" above the item, facing one of "facings" (fine facings, PROTOCOL.md).
+//     A log or bench: slide along it, not off it.
+//       { "id": "0x0B2C", "seat": { "z": 4, "path": [[-9, 0], [9, 0]], "width": 1, "facings": [2, 10] } }
+//     A chair: a little room only.
+//       { "id": "0x0B4E", "seat": { "z": 4, "path": [[0, 0]], "width": 2, "facings": [6] } }
+//     A throne: back and forth, facing out.
+//       { "id": "0x0B2E", "seat": { "z": 5, "path": [[0, -2], [0, 2]], "width": 0, "facings": [6] } }

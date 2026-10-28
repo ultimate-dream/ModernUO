@@ -1,13 +1,28 @@
 // uohd sub-tile footprints. CANONICAL COPY: shared/footprints/Footprints.cs in the uohd workspace.
-// `task shared:sync` copies it (and footprints.txt) into the client and both servers; edit it here
-// and re-sync, never one of the copies. C# 7.3 (ServUO's language version).
+// `task shared:sync` copies it (and the footprint files) into the client and both servers; edit it
+// here and re-sync, never one of the copies. C# 7.3 (ServUO's language version), no dependencies:
+// it reads its JSON itself, the same way in all three.
 //
 // Mobiles stand anywhere on the 22x22 grid of fine cells per tile (PROTOCOL.md: signed
-// sub-positions -11..+10, 0 = tile centre; cell = sub + 11). footprints.txt (generated from
-// the art by scripts/footprints) lists, for impassable static items whose base doesn't cover the
-// whole tile (walls, posts, trees, statues...), which cells they actually stand on. Movement asks
-// Blocks() instead of treating every impassable item as filling its tile; items without a
-// footprint still block everywhere, so behaviour only changes where the data says so.
+// sub-positions -11..+10, 0 = tile centre; cell = sub + 11). The footprint files say, for
+// impassable static items whose base doesn't cover the whole tile (walls, posts, trees,
+// statues...), which cells they actually stand on, separately for each purpose: collision
+// (movement), light (the client's shadows and lit wall faces) and sort (which side of the item a
+// mobile is drawn on). An item with no footprint for a purpose fills its tile for it, as before.
+// Seats say where on a bench, chair or throne a sitter may be.
+//
+// Files (JSON Lines with comments: one JSON object per record, // and /* */ comments allowed):
+//   footprints.jsonl            generated from the art by scripts/footprints; never edited by hand
+//   footprints.overrides.jsonl  hand fixes, read after it; a record there replaces only what it gives
+// A record:
+//   { "id": "0x00C8", "name": "stone wall", "rule": "extruded",
+//     "volumes": [ { "for": ["collide", "light", "sort"], "cells": [22 hex rows] } ],
+//     "seat": { "z": 5, "path": [[-9, 0], [9, 0]], "width": 1, "facings": [2, 6] } }
+// A volume gives its cells as 22 hex rows (row y = subY + 11, bit x = subX + 11) or as a "box"
+// [x0, y0, x1, y1] of signed sub-positions, inclusive; several volumes for one purpose add up, and
+// an empty one ("cells": []) means the item doesn't count for that purpose at all. "z" [low, high]
+// (relative to the item's z) is optional; tiledata's height applies without it. In an override,
+// "drop": true removes the item's footprint for every purpose (it fills its tile again).
 //
 // A body is a disc of cells around its position (BodyRadius): it keeps that clearance from
 // footprints and from neighbouring tiles that an impassable item fills, so a body can't press its
@@ -63,69 +78,352 @@ namespace Uohd.World
         // Fine cells whose screen columns overlap a body's (for IsBehind), in cell units of x - y.
         private const int BodyColumns = 7;
 
-        private static readonly Dictionary<int, uint[]> _masks = new Dictionary<int, uint[]>();
+        /// <summary>What a volume is for.</summary>
+        [Flags]
+        public enum Purpose
+        {
+            Collide = 1,
+            Light = 2,
+            Sort = 4
+        }
+
+        /// <summary>
+        ///     Where on a seat a sitter may be: within Width cells of the polyline Path (signed
+        ///     sub-positions, x and y alternating; a single point for a chair), at Z above the item,
+        ///     facing one of Facings (fine facings, PROTOCOL.md; empty = any).
+        /// </summary>
+        public sealed class Seat
+        {
+            public int Z;
+            public int[] Path = new int[0];
+            public int Width;
+            public int[] Facings = new int[0];
+
+            /// <summary>The nearest place on the seat to (subX, subY).</summary>
+            public void Clamp(int subX, int subY, out int seatX, out int seatY)
+            {
+                float bx = subX, by = subY, best = float.MaxValue;
+                seatX = subX;
+                seatY = subY;
+
+                for (int k = 0; k + 1 < Path.Length; k += 2)
+                {
+                    int ax = Path[k], ay = Path[k + 1];
+                    int cx = k + 3 < Path.Length ? Path[k + 2] : ax, cy = k + 3 < Path.Length ? Path[k + 3] : ay;
+                    float dx = cx - ax, dy = cy - ay, length = dx * dx + dy * dy;
+                    float t = length > 0 ? Math.Max(0f, Math.Min(1f, ((bx - ax) * dx + (by - ay) * dy) / length)) : 0f;
+                    float px = ax + t * dx, py = ay + t * dy;
+                    float ex = bx - px, ey = by - py, d = (float)Math.Sqrt(ex * ex + ey * ey);
+
+                    if (d < best)
+                    {
+                        best = d;
+                        float keep = d > Width ? Width / d : 1f;
+                        seatX = (int)Math.Round(px + ex * keep);
+                        seatY = (int)Math.Round(py + ey * keep);
+                    }
+
+                    if (k + 3 >= Path.Length)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        private sealed class Entry
+        {
+            public uint[] Collide, Light, Sort;
+            public Seat Seat;
+        }
+
+        private static readonly Dictionary<int, Entry> _entries = new Dictionary<int, Entry>();
 
         public static bool Loaded { get; private set; }
 
+        /// <summary>Items with a collision footprint.</summary>
         public static int Count
         {
-            get { return _masks.Count; }
+            get
+            {
+                int count = 0;
+
+                foreach (Entry e in _entries.Values)
+                {
+                    if (e.Collide != null)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
         }
 
-        /// <summary>Reads footprints.txt; a missing file leaves every impassable item whole-tile.</summary>
+        private static uint[] Mask(int itemId, Purpose purpose)
+        {
+            Entry e;
+
+            if (!_entries.TryGetValue(itemId, out e))
+            {
+                return null;
+            }
+
+            return purpose == Purpose.Collide ? e.Collide : purpose == Purpose.Light ? e.Light : e.Sort;
+        }
+
+        /// <summary>
+        ///     Reads footprints.jsonl at `path`, then the footprints.overrides.jsonl beside it if there is
+        ///     one. A missing file leaves every impassable item whole-tile.
+        /// </summary>
         public static void Load(string path)
         {
-            _masks.Clear();
+            _entries.Clear();
             Loaded = true;
+            Read(path, false);
+            string dir = Path.GetDirectoryName(path) ?? string.Empty;
+            Read(Path.Combine(dir, Path.GetFileNameWithoutExtension(path) + ".overrides" + Path.GetExtension(path)), true);
+        }
 
-            if (!File.Exists(path))
+        /// <summary>Reads records from JSON text (JSON Lines with comments); overrides replace per purpose.</summary>
+        public static void Parse(string text, bool overrides)
+        {
+            var reader = new JsonReader(text);
+            object value;
+
+            while (reader.Next(out value))
+            {
+                var record = value as Dictionary<string, object>;
+
+                if (record != null)
+                {
+                    Apply(record, overrides);
+                }
+            }
+        }
+
+        private static void Read(string path, bool overrides)
+        {
+            if (File.Exists(path))
+            {
+                Parse(File.ReadAllText(path), overrides);
+            }
+        }
+
+        private static void Apply(Dictionary<string, object> record, bool overrides)
+        {
+            object idValue;
+
+            if (!record.TryGetValue("id", out idValue))
             {
                 return;
             }
 
-            foreach (string raw in File.ReadAllLines(path))
+            int id = idValue is string
+                ? int.Parse(((string)idValue).Replace("0x", string.Empty).Replace("0X", string.Empty), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+                : Convert.ToInt32(idValue, CultureInfo.InvariantCulture);
+
+            object drop;
+
+            if (overrides && record.TryGetValue("drop", out drop) && drop is bool && (bool)drop)
             {
-                int hash = raw.IndexOf('#');
-                string line = (hash >= 0 ? raw.Substring(0, hash) : raw).Trim();
+                _entries.Remove(id);
 
-                if (line.Length == 0)
+                return;
+            }
+
+            Entry entry;
+
+            if (!_entries.TryGetValue(id, out entry))
+            {
+                _entries[id] = entry = new Entry();
+            }
+
+            object volumes;
+
+            if (record.TryGetValue("volumes", out volumes) && volumes is List<object>)
+            {
+                // The purposes this record gives start over; the rest keep what came before.
+                uint[] collide = null, light = null, sort = null;
+
+                foreach (object v in (List<object>)volumes)
                 {
-                    continue;
+                    var volume = v as Dictionary<string, object>;
+
+                    if (volume == null)
+                    {
+                        continue;
+                    }
+
+                    uint[] rows = VolumeCells(volume);
+                    Purpose purpose = Purposes(volume);
+
+                    if ((purpose & Purpose.Collide) != 0)
+                    {
+                        collide = Union(collide, rows);
+                    }
+
+                    if ((purpose & Purpose.Light) != 0)
+                    {
+                        light = Union(light, rows);
+                    }
+
+                    if ((purpose & Purpose.Sort) != 0)
+                    {
+                        sort = Union(sort, rows);
+                    }
                 }
 
-                string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                entry.Collide = collide ?? entry.Collide;
+                entry.Light = light ?? entry.Light;
+                entry.Sort = sort ?? entry.Sort;
+            }
 
-                if (parts.Length < 2 + Cells)
+            object seat;
+
+            if (record.TryGetValue("seat", out seat) && seat is Dictionary<string, object>)
+            {
+                var s = (Dictionary<string, object>)seat;
+                entry.Seat = new Seat
                 {
-                    continue;
-                }
-
-                int id = int.Parse(parts[0].Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                var rows = new uint[Cells];
-
-                for (int y = 0; y < Cells; y++)
-                {
-                    rows[y] = uint.Parse(parts[2 + y], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                }
-
-                _masks[id] = rows;
+                    Z = Int(s, "z", 0),
+                    Width = Int(s, "width", 0),
+                    Path = Flatten(s, "path"),
+                    Facings = Flatten(s, "facings")
+                };
             }
         }
 
+        private static Purpose Purposes(Dictionary<string, object> volume)
+        {
+            object list;
+            Purpose purpose = 0;
+
+            if (!volume.TryGetValue("for", out list) || !(list is List<object>))
+            {
+                return Purpose.Collide | Purpose.Light | Purpose.Sort;
+            }
+
+            foreach (object p in (List<object>)list)
+            {
+                switch (p as string)
+                {
+                    case "collide": purpose |= Purpose.Collide; break;
+                    case "light": purpose |= Purpose.Light; break;
+                    case "sort": purpose |= Purpose.Sort; break;
+                }
+            }
+
+            return purpose;
+        }
+
+        // A volume's cells: 22 hex rows, or a box of signed sub-positions (inclusive).
+        private static uint[] VolumeCells(Dictionary<string, object> volume)
+        {
+            var rows = new uint[Cells];
+            object cells, box;
+
+            if (volume.TryGetValue("cells", out cells) && cells is List<object>)
+            {
+                var list = (List<object>)cells;
+
+                for (int y = 0; y < Cells && y < list.Count; y++)
+                {
+                    rows[y] = uint.Parse((string)list[y], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                }
+            }
+            else if (volume.TryGetValue("box", out box) && box is List<object> && ((List<object>)box).Count == 4)
+            {
+                var b = (List<object>)box;
+                int x0 = Math.Max(0, Convert.ToInt32(b[0], CultureInfo.InvariantCulture) - MinSub), y0 = Math.Max(0, Convert.ToInt32(b[1], CultureInfo.InvariantCulture) - MinSub);
+                int x1 = Math.Min(Cells - 1, Convert.ToInt32(b[2], CultureInfo.InvariantCulture) - MinSub), y1 = Math.Min(Cells - 1, Convert.ToInt32(b[3], CultureInfo.InvariantCulture) - MinSub);
+
+                for (int y = y0; y <= y1; y++)
+                {
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        rows[y] |= 1u << x;
+                    }
+                }
+            }
+
+            return rows;
+        }
+
+        private static uint[] Union(uint[] a, uint[] b)
+        {
+            if (a == null)
+            {
+                return b;
+            }
+
+            var rows = new uint[Cells];
+
+            for (int y = 0; y < Cells; y++)
+            {
+                rows[y] = a[y] | b[y];
+            }
+
+            return rows;
+        }
+
+        private static int Int(Dictionary<string, object> o, string key, int fallback)
+        {
+            object v;
+
+            return o.TryGetValue(key, out v) && v is double ? (int)Math.Round((double)v) : fallback;
+        }
+
+        // Numbers of a list, nested lists flattened ([[-9, 0], [9, 0]] -> -9, 0, 9, 0).
+        private static int[] Flatten(Dictionary<string, object> o, string key)
+        {
+            object v;
+            var result = new List<int>();
+
+            if (o.TryGetValue(key, out v))
+            {
+                Flatten(v, result);
+            }
+
+            return result.ToArray();
+        }
+
+        private static void Flatten(object v, List<int> into)
+        {
+            if (v is double)
+            {
+                into.Add((int)Math.Round((double)v));
+            }
+            else if (v is List<object>)
+            {
+                foreach (object item in (List<object>)v)
+                {
+                    Flatten(item, into);
+                }
+            }
+        }
+
+        /// <summary>Whether item `itemId` has a collision footprint (it doesn't fill its tile).</summary>
         public static bool HasFootprint(int itemId)
         {
-            return _masks.ContainsKey(itemId);
+            return Mask(itemId, Purpose.Collide) != null;
         }
 
         /// <summary>
-        ///     Item `itemId`'s footprint rows (bit x of row y is cell (x, y)), or null when it has none.
-        ///     Shared, so callers must not modify them.
+        ///     Item `itemId`'s footprint rows for `purpose` (bit x of row y is cell (x, y)), or null when it
+        ///     has none for it (it fills its tile). Shared, so callers must not modify them.
         /// </summary>
-        public static uint[] Rows(int itemId)
+        public static uint[] Rows(int itemId, Purpose purpose)
         {
-            uint[] rows;
+            return Mask(itemId, purpose);
+        }
 
-            return _masks.TryGetValue(itemId, out rows) ? rows : null;
+        /// <summary>Item `itemId`'s seat, or null if it has none.</summary>
+        public static Seat GetSeat(int itemId)
+        {
+            Entry e;
+
+            return _entries.TryGetValue(itemId, out e) ? e.Seat : null;
         }
 
         /// <summary>
@@ -135,7 +433,7 @@ namespace Uohd.World
         /// </summary>
         public static bool Blocks(int itemId, int subX, int subY, int radius)
         {
-            return !_masks.ContainsKey(itemId) || Overlap(itemId, subX, subY, radius) != 0;
+            return !HasFootprint(itemId) || Overlap(itemId, subX, subY, radius) != 0;
         }
 
         /// <summary>
@@ -145,9 +443,9 @@ namespace Uohd.World
         /// </summary>
         public static int Overlap(int itemId, int subX, int subY, int radius)
         {
-            uint[] rows;
+            uint[] rows = Mask(itemId, Purpose.Collide);
 
-            return _masks.TryGetValue(itemId, out rows) ? CountInBody(rows, subX, subY, radius) : 0;
+            return rows != null ? CountInBody(rows, subX, subY, radius) : 0;
         }
 
         /// <summary>
@@ -178,7 +476,7 @@ namespace Uohd.World
         /// </summary>
         public static int ItemOverlap(int itemId, int subX, int subY, int radius, bool ownTile)
         {
-            if (_masks.ContainsKey(itemId))
+            if (HasFootprint(itemId))
             {
                 return Overlap(itemId, subX, subY, radius);
             }
@@ -307,9 +605,9 @@ namespace Uohd.World
         /// </summary>
         public static bool IsBehind(int itemId, int subX, int subY)
         {
-            uint[] rows;
+            uint[] rows = Mask(itemId, Purpose.Sort);
 
-            if (!_masks.TryGetValue(itemId, out rows))
+            if (rows == null)
             {
                 return false;
             }
@@ -334,6 +632,227 @@ namespace Uohd.World
             }
 
             return false;
+        }
+
+        // A small JSON reader: objects (Dictionary<string, object>), arrays (List<object>), strings,
+        // numbers (double), true, false and null, with // and /* */ comments between tokens. Next
+        // reads one value after another, so JSON Lines and pretty-printed records both work.
+        private sealed class JsonReader
+        {
+            private readonly string _text;
+            private int _at;
+
+            public JsonReader(string text)
+            {
+                _text = text;
+            }
+
+            public bool Next(out object value)
+            {
+                Skip();
+                value = null;
+
+                if (_at >= _text.Length)
+                {
+                    return false;
+                }
+
+                value = Value();
+
+                return true;
+            }
+
+            private void Skip()
+            {
+                while (_at < _text.Length)
+                {
+                    char c = _text[_at];
+
+                    if (char.IsWhiteSpace(c) || c == ',')
+                    {
+                        _at++;
+                    }
+                    else if (c == '/' && _at + 1 < _text.Length && _text[_at + 1] == '/')
+                    {
+                        while (_at < _text.Length && _text[_at] != '\n')
+                        {
+                            _at++;
+                        }
+                    }
+                    else if (c == '/' && _at + 1 < _text.Length && _text[_at + 1] == '*')
+                    {
+                        int end = _text.IndexOf("*/", _at + 2, StringComparison.Ordinal);
+                        _at = end < 0 ? _text.Length : end + 2;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+
+            private Exception Error(string what)
+            {
+                int line = 1;
+
+                for (int i = 0; i < _at && i < _text.Length; i++)
+                {
+                    if (_text[i] == '\n')
+                    {
+                        line++;
+                    }
+                }
+
+                return new FormatException("footprints: " + what + " on line " + line);
+            }
+
+            private object Value()
+            {
+                Skip();
+
+                if (_at >= _text.Length)
+                {
+                    throw Error("unexpected end");
+                }
+
+                char c = _text[_at];
+
+                if (c == '{')
+                {
+                    _at++;
+                    var o = new Dictionary<string, object>();
+
+                    while (true)
+                    {
+                        Skip();
+
+                        if (_at < _text.Length && _text[_at] == '}')
+                        {
+                            _at++;
+
+                            return o;
+                        }
+
+                        string key = String();
+                        Skip();
+
+                        if (_at >= _text.Length || _text[_at] != ':')
+                        {
+                            throw Error("expected ':'");
+                        }
+
+                        _at++;
+                        o[key] = Value();
+                    }
+                }
+
+                if (c == '[')
+                {
+                    _at++;
+                    var list = new List<object>();
+
+                    while (true)
+                    {
+                        Skip();
+
+                        if (_at < _text.Length && _text[_at] == ']')
+                        {
+                            _at++;
+
+                            return list;
+                        }
+
+                        list.Add(Value());
+                    }
+                }
+
+                if (c == '"')
+                {
+                    return String();
+                }
+
+                if (Word("true"))
+                {
+                    return true;
+                }
+
+                if (Word("false"))
+                {
+                    return false;
+                }
+
+                if (Word("null"))
+                {
+                    return null;
+                }
+
+                int start = _at;
+
+                while (_at < _text.Length && "+-.0123456789eE".IndexOf(_text[_at]) >= 0)
+                {
+                    _at++;
+                }
+
+                if (_at == start)
+                {
+                    throw Error("unexpected '" + c + "'");
+                }
+
+                return double.Parse(_text.Substring(start, _at - start), NumberStyles.Float, CultureInfo.InvariantCulture);
+            }
+
+            private bool Word(string word)
+            {
+                if (string.CompareOrdinal(_text, _at, word, 0, word.Length) != 0)
+                {
+                    return false;
+                }
+
+                _at += word.Length;
+
+                return true;
+            }
+
+            private string String()
+            {
+                Skip();
+
+                if (_at >= _text.Length || _text[_at] != '"')
+                {
+                    throw Error("expected a string");
+                }
+
+                _at++;
+                var sb = new System.Text.StringBuilder();
+
+                while (_at < _text.Length && _text[_at] != '"')
+                {
+                    char c = _text[_at++];
+
+                    if (c != '\\')
+                    {
+                        sb.Append(c);
+                        continue;
+                    }
+
+                    char e = _text[_at++];
+
+                    switch (e)
+                    {
+                        case 'n': sb.Append('\n'); break;
+                        case 't': sb.Append('\t'); break;
+                        case 'r': sb.Append('\r'); break;
+                        case 'b': sb.Append('\b'); break;
+                        case 'f': sb.Append('\f'); break;
+                        case 'u': sb.Append((char)int.Parse(_text.Substring(_at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture)); _at += 4; break;
+                        default: sb.Append(e); break;
+                    }
+                }
+
+                _at++;
+
+                return sb.ToString();
+            }
         }
     }
 }

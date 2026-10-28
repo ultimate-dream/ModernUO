@@ -49,7 +49,7 @@ public static class Movement
     {
         if (!Footprints.Loaded)
         {
-            Footprints.Load(Path.Combine(Core.BaseDirectory, "Data", "footprints.txt"));
+            Footprints.Load(Path.Combine(Core.BaseDirectory, "Data", "footprints.jsonl"));
         }
     }
 
