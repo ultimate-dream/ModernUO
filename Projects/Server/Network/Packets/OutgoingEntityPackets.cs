@@ -25,7 +25,7 @@ public static class OutgoingEntityPackets
     public const int OPLPacketLength = 9;
     public const int RemoveEntityLength = 5;
     // 26-byte High Seas form plus the uohd tail: sub-tile position, model ID, fine facing.
-    public const int MaxWorldEntityPacketLength = 30;
+    public const int MaxWorldEntityPacketLength = 31;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CreateOPLInfo(Span<byte> buffer, Item item) =>
@@ -158,21 +158,24 @@ public static class OutgoingEntityPackets
                 {
                     case Item i:
                         {
-                            writer.Write(i.PackedSubPosition);
+                            writer.Write((sbyte)i.SubX);
+                            writer.Write((sbyte)i.SubY);
                             writer.Write(i.ModelID);
                             writer.Write(i.FineFacing);
                             break;
                         }
                     case Mobile m:
                         {
-                            writer.Write(m.PackedSubPosition);
+                            writer.Write((sbyte)m.SubX);
+                            writer.Write((sbyte)m.SubY);
                             writer.Write((ushort)0);
                             writer.Write((byte)m.FineFacing);
                             break;
                         }
                     default:
                         {
-                            writer.Write(Mobile.FineCenterPacked);
+                            writer.Write((sbyte)Mobile.FineCenter);
+                            writer.Write((sbyte)Mobile.FineCenter);
                             writer.Write((ushort)0);
                             writer.Write(Item.FineFacingNone);
                             break;

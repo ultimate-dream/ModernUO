@@ -159,7 +159,7 @@ public abstract partial class BaseAI
         var fineDir = (int)(d & Direction.Mask) * 2;
         var first = UnitsToNextTile(d);
 
-        if (TryMoveFine(d, fineDir, first))
+        if (TryMoveFine(d, fineDir, first, false))
         {
             UpdateSpeedAfterMove();
             ConsumeMoveBudget();
@@ -181,10 +181,10 @@ public abstract partial class BaseAI
     // move: DoMoveImpl takes the step that enters the next tile, and _fineStepTimerToken takes the
     // rest in steps of up to this many units, each timed by the length of the one before, so the
     // client sees smooth sub-tile motion at the creature's speed.
-    public static int FineStep { get; set; } = 4;
+    public static int FineStep { get; set; } = Server.Mobile.FineStepDefault;
 
     // Shortest idle wander drift, in sub-tile units; the longest is a full tile.
-    public static int WanderMinUnits { get; set; } = 2;
+    public static int WanderMinUnits { get; set; } = 3;
 
     private TimerExecutionToken _fineStepTimerToken;
     private int _fineStepUnitsLeft;
@@ -221,19 +221,22 @@ public abstract partial class BaseAI
         return Math.Clamp(units, 1, Server.Mobile.FineUnitsPerTile);
     }
 
+    // Units a step needs to leave the tile from signed sub-position `sub` (FineMin..FineMax).
     private static int UnitsToEdge(int sub, int delta) =>
         delta switch
         {
-            < 0 => sub + 1,
-            > 0 => Server.Mobile.FineUnitsPerTile - sub,
+            < 0 => sub - Server.Mobile.FineMin + 1,
+            > 0 => Server.Mobile.FineMax - sub + 1,
             _   => 0
         };
 
-    private bool TryMoveFine(Direction d, int fineDir, int units)
+    // A wander drift keeps the creature's body clear of walls; a tile move follows the classic tile
+    // rules, which treat the body as a point (so it may pass a wall corner diagonally).
+    private bool TryMoveFine(Direction d, int fineDir, int units, bool wander)
     {
         MoveImpl.IgnoreMovableImpassables = Mobile.CanMoveOverObstacles && !Mobile.CanDestroyObstacles;
 
-        var result = Mobile.MoveFine(d, fineDir, units);
+        var result = Mobile.MoveFine(d, fineDir, units, wander ? -1 : Uohd.World.Footprints.TileMoveRadius);
 
         MoveImpl.IgnoreMovableImpassables = false;
         return result;
@@ -280,7 +283,7 @@ public abstract partial class BaseAI
         var step = Math.Min(FineStep, _fineStepUnitsLeft);
         _fineStepUnitsLeft -= step;
 
-        if (TryMoveFine(d, fineDir, step))
+        if (TryMoveFine(d, fineDir, step, _wandering))
         {
             ScheduleFineStep(d, fineDir, step);
         }
@@ -308,7 +311,7 @@ public abstract partial class BaseAI
 
         var first = Math.Min(FineStep, units);
 
-        if (!TryMoveFine(d, fineDir, first))
+        if (!TryMoveFine(d, fineDir, first, true))
         {
             return false;
         }

@@ -308,11 +308,12 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     private string m_Language;
     private int m_LightLevel;
     private Point3D m_Location;
-    private byte _subX = FineCenter;
-    private byte _subY = FineCenter;
+    private sbyte _subX = FineCenter;
+    private sbyte _subY = FineCenter;
     private byte _fineFacing;
     private int _fineStepRequest;
     private int _fineDirectionRequest = -1;
+    private int _bodyRadiusRequest = -1;
     private TimerExecutionToken _logoutTimerToken;
     private Timer m_ManaTimer, m_HitsTimer, m_StamTimer;
 
@@ -4136,21 +4137,31 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     // uohd fine (sub-tile) positioning and 16-way facing. Mirrored bit for bit by the uohd
     // ClassicUO client, which predicts every step locally.
     //
-    // Mobiles carry a position on a 16x16 grid inside their tile, sent packed into one byte
-    // ((SubX << 4) | SubY); FineCenter is the tile center. The tile Location stays authoritative
-    // for all game logic.
+    // Mobiles (and world items) carry a signed sub-tile position on a grid of 22 units per tile
+    // (see PROTOCOL.md): 0 is the tile center and positions run FineMin..FineMax (-11..+10),
+    // canonical, so a tile seam has a single encoding. One unit is exactly one screen pixel on
+    // each axis of UO's 44x44 tile diamond; sent as two sbytes. The tile Location stays
+    // authoritative for all game logic.
     //
     // FineFacing is 0..15 clockwise from north, so even values are the legacy Directions
     // (fine = direction * 2) and an odd value's legacy Direction is the counter-clockwise
     // neighbour (fine / 2).
-    public const int FineUnitsPerTile = 16;
-    public const byte FineCenter = 8;
-    public const byte FineCenterPacked = (FineCenter << 4) | FineCenter;
+    public const int FineUnitsPerTile = 22;
+    public const sbyte FineCenter = 0;
+    public const int FineMin = -FineUnitsPerTile / 2;
+    public const int FineMax = FineUnitsPerTile / 2 - 1;
     public const int FineFacingCount = 16;
+
+    // Default fine step (6 units, about a quarter tile): even, so odd 16-way directions get an
+    // exact half step on their minor axis.
+    public const int FineStepDefault = 6;
 
     public int SubX => _subX;
     public int SubY => _subY;
-    public byte PackedSubPosition => (byte)((_subX << 4) | _subY);
+
+    /// <summary>The sub-position on the retired 16x16 grid (0..15, centre 8), for old saves.</summary>
+    public static int FromLegacySub16(int sub16) =>
+        Math.Clamp((int)Math.Round((sub16 - 8) * FineUnitsPerTile / 16.0), FineMin, FineMax);
 
     public virtual bool UsesFinePosition => true;
 
@@ -4194,10 +4205,15 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     ///     Moves fineStep sub-tile units in 16-way direction fineDir. <paramref name="d" /> carries
     ///     the running flag; its legacy direction is replaced by fineDir / 2.
     /// </summary>
-    public bool MoveFine(Direction d, int fineDir, int fineStep)
+    /// <param name="bodyRadius">
+    ///     Body radius in fine cells for this move; -1 uses <see cref="FineBodyRadius" />. AI tile moves
+    ///     pass Footprints.TileMoveRadius, the classic point body.
+    /// </param>
+    public bool MoveFine(Direction d, int fineDir, int fineStep, int bodyRadius = -1)
     {
         _fineDirectionRequest = fineDir;
         _fineStepRequest = fineStep;
+        _bodyRadiusRequest = bodyRadius;
 
         try
         {
@@ -4207,8 +4223,17 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         {
             _fineDirectionRequest = -1;
             _fineStepRequest = 0;
+            _bodyRadiusRequest = -1;
         }
     }
+
+    /// <summary>
+    ///     Radius in fine cells of the disc this mobile's body occupies: how close its centre comes to
+    ///     walls and other impassable items (Uohd.World.Footprints). The client predicts the player's
+    ///     steps with the same radius.
+    /// </summary>
+    public virtual int FineBodyRadius =>
+        Mounted ? Uohd.World.Footprints.MountedBodyRadius : Uohd.World.Footprints.BodyRadius;
 
     /// <summary>
     ///     Movement cost of a fine move, for throttling before the move runs.
@@ -4290,8 +4315,8 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         var fx = _subX + dx;
         var fy = _subY + dy;
 
-        tileDx = fx < 0 ? -1 : fx >= FineUnitsPerTile ? 1 : 0;
-        tileDy = fy < 0 ? -1 : fy >= FineUnitsPerTile ? 1 : 0;
+        tileDx = fx < FineMin ? -1 : fx > FineMax ? 1 : 0;
+        tileDy = fy < FineMin ? -1 : fy > FineMax ? 1 : 0;
 
         newSubX = fx - tileDx * FineUnitsPerTile;
         newSubY = fy - tileDy * FineUnitsPerTile;
@@ -4546,16 +4571,24 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             // We are actually moving (not just a direction change)
             ComputeFineStep(fineDir, out newSubX, out newSubY, out var tileDx, out var tileDy);
 
+            // At every fine point the step passes, the body's disc must be clear of footprints and of
+            // neighbouring tiles an impassable item fills, or for a body already too close, less deep
+            // than where it started.
+            if (UsesFinePosition && !CalcMoves.CanSweepFine(
+                    m_Map,
+                    oldLocation,
+                    _subX,
+                    _subY,
+                    newSubX + tileDx * FineUnitsPerTile - _subX,
+                    newSubY + tileDy * FineUnitsPerTile - _subY,
+                    _bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius
+                ))
+            {
+                return false;
+            }
+
             if (tileDx == 0 && tileDy == 0)
             {
-                // Within the tile only the footprints of partly blocking items on it apply (a body
-                // already inside one may move, so it can't be stuck).
-                if (!CalcMoves.CanStandFine(m_Map, oldLocation, newSubX, newSubY) &&
-                    CalcMoves.CanStandFine(m_Map, oldLocation, _subX, _subY))
-                {
-                    return false;
-                }
-
                 if (!CanFineStepInTile(d))
                 {
                     return false;
@@ -4570,9 +4603,9 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 int targetX = oldLocation.m_X, targetY = oldLocation.m_Y;
                 CalcMoves.Offset(tileDir, ref targetX, ref targetY);
 
-                // Impassable items on the next tile whose footprint leaves the landing cell free
-                // don't block the step.
-                CalcMoves.SetFineTarget(targetX, targetY, newSubX, newSubY);
+                // Impassable items on the next tile with a footprint don't block the step: the sweep
+                // above has checked it against them.
+                CalcMoves.SetFineTarget(targetX, targetY);
 
                 try
                 {
@@ -4621,8 +4654,6 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 // Accumulative timing: add cost to current baseline
                 m_NetState._nextMovementTime += cost;
             }
-
-            m_NetState.SendMovementAck(m_NetState.Sequence, this);
         }
 
         // A fine step inside the tile is not a location change for game logic.
@@ -4631,8 +4662,12 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         SetLocation(newLocation, false);
         SetDirection(d);
         _fineFacing = (byte)fineDir;
-        _subX = (byte)newSubX;
-        _subY = (byte)newSubY;
+        _subX = (sbyte)newSubX;
+        _subY = (sbyte)newSubY;
+
+        // The ack carries the sub-position after the step, which the client checks against its
+        // prediction (a mismatch makes it resync), so it goes out only once that is stored.
+        m_NetState?.SendMovementAck(m_NetState.Sequence, this);
 
         if (m_Map != null)
         {

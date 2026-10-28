@@ -27,7 +27,7 @@ public static class IncomingItemPackets
     {
         IncomingPackets.Register(0x07, 7, true, &LiftReq);
         // uohd: container-grid (6.0.1.7+) clients append the grid index and a fine sub-tile position.
-        IncomingPackets.Register(new ContainerGridPacketHandler(0x08, 14, &DropReq, gridExtraLength: 2));
+        IncomingPackets.Register(new ContainerGridPacketHandler(0x08, 14, &DropReq, gridExtraLength: 3));
         IncomingPackets.Register(0x13, 10, true, &EquipReq);
         IncomingPackets.Register(0xEC, 0, false, &EquipMacro);
         IncomingPackets.Register(0xED, 0, false, &UnequipMacro);
@@ -73,7 +73,8 @@ public static class IncomingItemPackets
         int x = reader.ReadInt16();
         int y = reader.ReadInt16();
         int z = reader.ReadSByte();
-        var packedSub = -1;
+        var hasSub = false;
+        int subX = 0, subY = 0;
 
         if (state.ContainerGridLines)
         {
@@ -84,7 +85,10 @@ public static class IncomingItemPackets
 
         if (state.ContainerGridLines)
         {
-            packedSub = reader.ReadByte(); // uohd fine sub-tile position for ground drops
+            // uohd signed sub-position for ground drops, -11..+10 (PROTOCOL.md)
+            subX = reader.ReadSByte();
+            subY = reader.ReadSByte();
+            hasSub = true;
         }
 
         var loc = new Point3D(x, y, z);
@@ -92,12 +96,9 @@ public static class IncomingItemPackets
         var from = state.Mobile;
 
         // The dropped item picks up the requested sub-position if this drop moves it into the world.
-        var dropped = packedSub >= 0 ? World.FindItem(serial) : null;
+        var dropped = hasSub ? World.FindItem(serial) : null;
 
-        if (dropped != null)
-        {
-            dropped.FineDropRequest = packedSub;
-        }
+        dropped?.RequestFineDrop(subX, subY);
 
         try
         {
@@ -105,10 +106,7 @@ public static class IncomingItemPackets
         }
         finally
         {
-            if (dropped != null)
-            {
-                dropped.FineDropRequest = -1;
-            }
+            dropped?.CancelFineDrop();
         }
     }
 

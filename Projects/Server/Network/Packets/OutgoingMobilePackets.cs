@@ -25,7 +25,7 @@ public static class OutgoingMobilePackets
     public const int BondedStatusPacketLength = 11;
     public const int DeathAnimationPacketLength = 13;
     // Standard 17 bytes plus the uohd fine sub-tile position and 16-way facing.
-    public const int MobileMovingPacketLength = 19;
+    public const int MobileMovingPacketLength = 20;
 
     // Mobile Moving Packet plus 2 bytes for regular/stygian flags
     public const int MobileMovingPacketCacheByteLength = MobileMovingPacketLength + 2;
@@ -119,7 +119,8 @@ public static class OutgoingMobilePackets
             writer.Write((byte)m.Direction);
             writer.Write((short)hue);
             writer.Seek(2, SeekOrigin.Current); // packet flags and notoriety, set below per viewer
-            writer.Write(m.PackedSubPosition);
+            writer.Write((sbyte)m.SubX);
+            writer.Write((sbyte)m.SubY);
             writer.Write((byte)m.FineFacing);
         }
 
@@ -591,8 +592,8 @@ public static class OutgoingMobilePackets
             return;
         }
 
-        // Standard 19 bytes plus the uohd fine sub-tile position and 16-way facing.
-        var writer = new SpanWriter(stackalloc byte[21]);
+        // Standard 19 bytes plus the uohd signed sub-position (two sbytes) and 16-way facing.
+        var writer = new SpanWriter(stackalloc byte[22]);
         writer.Write((byte)0x20); // Packet ID
         writer.Write(m.Serial);
         writer.Write((short)m.Body);
@@ -604,7 +605,8 @@ public static class OutgoingMobilePackets
         writer.Write((short)0);
         writer.Write((byte)m.Direction);
         writer.Write((sbyte)m.Z);
-        writer.Write(m.PackedSubPosition);
+        writer.Write((sbyte)m.SubX);
+        writer.Write((sbyte)m.SubY);
         writer.Write((byte)m.FineFacing);
 
         ns.Send(writer.Span);
@@ -622,7 +624,7 @@ public static class OutgoingMobilePackets
 
         var eq = beheld.Items;
         // + 2 for the uohd fine sub-tile position and 16-way facing.
-        var maxLength = 25 + (eq.Count + 2) * 9;
+        var maxLength = 26 + (eq.Count + 2) * 9;
         var writer = new SpanWriter(stackalloc byte[maxLength]);
         writer.Write((byte)0x78); // Packet ID
         writer.Seek(2, SeekOrigin.Current);
@@ -642,7 +644,8 @@ public static class OutgoingMobilePackets
         writer.Write((short)hue);
         writer.Write((byte)beheld.GetPacketFlags(sa));
         writer.Write((byte)Notoriety.Compute(beholder, beheld));
-        writer.Write(beheld.PackedSubPosition);
+        writer.Write((sbyte)beheld.SubX);
+        writer.Write((sbyte)beheld.SubY);
         writer.Write((byte)beheld.FineFacing);
 
         for (var i = 0; i < eq.Count; ++i)

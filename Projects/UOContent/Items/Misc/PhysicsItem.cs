@@ -40,7 +40,7 @@ public abstract class PhysicsItem : Item
     // Where the simulation last put the item; anything else moving it resets the simulation.
     private Point3D _stateLocation;
     private Map _stateMap;
-    private byte _stateSub;
+    private int _stateSubX, _stateSubY;
 
     protected PhysicsItem(int itemID) : base(itemID) => Movable = true;
 
@@ -139,26 +139,25 @@ public abstract class PhysicsItem : Item
     // (Re)starts the simulation at rest wherever the item is, unless the simulation put it there.
     private void EnsureState()
     {
-        if (_hasState && Location == _stateLocation && Map == _stateMap && PackedSubPosition == _stateSub)
+        if (_hasState && Location == _stateLocation && Map == _stateMap && SubX == _stateSubX && SubY == _stateSubY)
         {
             return;
         }
 
-        var sub = PackedSubPosition;
-
         _state = SpherePhysics.Rest(
             GetTerrain(Map),
             Shape,
-            SpherePhysics.FromTile(X, sub >> 4),
-            SpherePhysics.FromTile(Y, sub & 0x0F),
-            SpherePhysics.ZToQ16(Z),
+            SpherePhysics.FromTile(X, SubX),
+            SpherePhysics.FromTile(Y, SubY),
+            SpherePhysics.ZToQ(Z),
             RestYaw
         );
 
         _hasState = true;
         _stateLocation = Location;
         _stateMap = Map;
-        _stateSub = sub;
+        _stateSubX = SubX;
+        _stateSubY = SubY;
     }
 
     private void Wake()
@@ -291,16 +290,16 @@ public abstract class PhysicsItem : Item
         var location = new Point3D(
             SpherePhysics.TileOf(_state.X),
             SpherePhysics.TileOf(_state.Y),
-            SpherePhysics.Q16ToZ(_state.Z)
+            SpherePhysics.QToZ(_state.Z)
         );
-        var sub = (byte)((subX << 4) | subY);
 
         // Record first: moving the item re-sends it (SendInfoTo), which checks this.
         _stateLocation = location;
         _stateMap = Map;
-        _stateSub = sub;
+        _stateSubX = subX;
+        _stateSubY = subY;
 
-        SetFineLocation(location, sub);
+        SetFineLocation(location, subX, subY);
     }
 
     private void SendState()

@@ -34,13 +34,11 @@ public static class OutgoingMovementPackets
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SendMovePlayer(this NetState ns, Direction d) => ns?.Send(stackalloc byte[] { 0x97, (byte)d });
 
+    // uohd: 5 bytes, adding the server's sub-position after the step (see PROTOCOL.md), so the
+    // client corrects any drift in its prediction.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SendMovementAck(this NetState ns, int seq, Mobile m) =>
-        ns.SendMovementAck(seq, Notoriety.Compute(m, m));
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SendMovementAck(this NetState ns, int seq, int noto) =>
-        ns?.Send(stackalloc byte[] { 0x22, (byte)seq, (byte)noto });
+        ns?.Send(stackalloc byte[] { 0x22, (byte)seq, (byte)Notoriety.Compute(m, m), (byte)(sbyte)m.SubX, (byte)(sbyte)m.SubY });
 
     public static void SendMovementRej(this NetState ns, int seq, Mobile m)
     {
@@ -49,15 +47,16 @@ public static class OutgoingMovementPackets
             return;
         }
 
-        // Standard 8 bytes plus the uohd fine sub-tile position and 16-way facing.
-        var writer = new SpanWriter(stackalloc byte[10]);
+        // Standard 8 bytes plus the uohd signed sub-position (two sbytes) and 16-way facing.
+        var writer = new SpanWriter(stackalloc byte[11]);
         writer.Write((byte)0x21); // Packet ID
         writer.Write((byte)seq);
         writer.Write((short)m.X);
         writer.Write((short)m.Y);
         writer.Write((byte)m.Direction);
         writer.Write((sbyte)m.Z);
-        writer.Write(m.PackedSubPosition);
+        writer.Write((sbyte)m.SubX);
+        writer.Write((sbyte)m.SubY);
         writer.Write((byte)m.FineFacing);
 
         ns.Send(writer.Span);

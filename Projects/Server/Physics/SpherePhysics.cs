@@ -7,10 +7,13 @@
 // integer fixed-point only, a baked integer sine table, no floating point in any result. It is
 // also C# 7.3, the language version ServUO builds with.
 //
-// Units: horizontal and vertical lengths are Q16 tiles (65536 = one tile edge); time is ticks of
-// TickMs; angles are binary (65536 = one turn), measured from +X (east) toward +Y (south).
+// Units: horizontal and vertical lengths are fixed-point tiles, One = 90112 per tile edge
+// (22 * 4096, so a uohd fine unit, 1/22 tile, is exactly 4096); time is ticks of TickMs; angles
+// are binary (65536 = one turn), measured from +X (east) toward +Y (south), with sines and
+// cosines scaled by TrigOne (65536).
 // A position's integer tile is the one whose center is nearest, matching the uohd fine grid: a
-// tile's center is at T * 65536, and fine sub-position = (offset from center) / 4096 + 8.
+// tile's center is at T * One, and the signed fine sub-position (-11..+10, PROTOCOL.md) is the
+// offset from the center in FineUnits, rounded down.
 // Heights convert from UO z units by the rendering scale (a tile edge is 31.11 px, a z unit 4 px),
 // i.e. 70 z units per 9 tiles.
 //
@@ -58,8 +61,9 @@ namespace Uohd.Physics
     public static class SpherePhysics
     {
         public const int TickMs = 50;
-        public const long One = 65536;
-        public const long FineUnit = One / 16;
+        public const long One = 90112;
+        public const long FineUnit = One / 22;
+        public const long TrigOne = 65536;
         public const int Turn = 65536;
         public const int QuarterTurn = Turn / 4;
 
@@ -84,7 +88,7 @@ namespace Uohd.Physics
         public const long KickWalkSpeed = One * 25 / 10 / 20; // 2.5 tiles/s
         public const long KickRunSpeed = One * 5 / 20;        // 5 tiles/s
 
-        // Restitution as Q16 fractions.
+        // Restitution as fractions of One.
         public const long GroundRestitution = One * 45 / 100;
         public const long WallRestitution = One * 60 / 100;
         public const long BoxWallRestitution = One * 30 / 100;
@@ -97,10 +101,10 @@ namespace Uohd.Physics
         public const int SnapDownZ = 1; // drop it follows without leaving the ground, at rest
 
         // While moving it also follows ground falling away by up to this much per unit travelled
-        // (Q16), so it hugs slopes gentler than 1:2 and only takes off at real drops.
+        // (a fraction of One), so it hugs slopes gentler than 1:2 and only takes off at real drops.
         public const long SnapSlope = One / 2;
 
-        // Spin: yaw decay per tick (Q16 fraction kept) and the yaw rate an off-centre kick adds per
+        // Spin: yaw decay per tick (fraction of One kept) and the yaw rate an off-centre kick adds per
         // tile of lever and tile/tick of impulse.
         public const long SpinDamping = One * 92 / 100;
         public const long SpinGain = 16384;
@@ -108,7 +112,7 @@ namespace Uohd.Physics
         // Horizontal half-span of the slope sample.
         private const long SlopeProbe = One / 4;
 
-        // sin over a quarter turn in 256 steps (Q16), generated once; full-circle values by symmetry.
+        // sin over a quarter turn in 256 steps (scaled by TrigOne), generated once; full-circle values by symmetry.
         private static readonly int[] _sinQuarter =
         {
             0, 402, 804, 1206, 1608, 2010, 2412, 2814, 3216, 3617, 4019, 4420, 4821, 5222, 5623, 6023,
@@ -135,31 +139,31 @@ namespace Uohd.Physics
 
         // ---------------------------------------------------------------- units
 
-        public static long ZToQ16(int z)
+        public static long ZToQ(int z)
         {
             return (long)z * One * 9 / 70;
         }
 
-        public static int Q16ToZ(long q)
+        public static int QToZ(long q)
         {
             return (int)FloorDiv(q * 70, One * 9);
         }
 
-        /// <summary>Tile containing a Q16 coordinate (the tile whose center is nearest).</summary>
+        /// <summary>Tile containing a coordinate (the tile whose center is nearest).</summary>
         public static int TileOf(long q)
         {
             return (int)FloorDiv(q + One / 2, One);
         }
 
-        /// <summary>uohd fine sub-position (0..15, 8 = center) of a Q16 coordinate within its tile.</summary>
+        /// <summary>uohd signed fine sub-position (-11..+10, 0 = center) of a coordinate within its tile.</summary>
         public static int SubOf(long q)
         {
-            return (int)FloorDiv(q - TileOf(q) * One, FineUnit) + 8;
+            return (int)FloorDiv(q - TileOf(q) * One, FineUnit);
         }
 
         public static long FromTile(int tile, int sub)
         {
-            return tile * One + (sub - 8) * FineUnit;
+            return tile * One + sub * FineUnit;
         }
 
         /// <summary>Binary angle of a uohd 16-way facing (0 = north, clockwise).</summary>
@@ -169,7 +173,7 @@ namespace Uohd.Physics
             return ((fine & 15) * (Turn / 16) - QuarterTurn) & (Turn - 1);
         }
 
-        /// <summary>Q16 sine of a binary angle (1024 steps per turn).</summary>
+        /// <summary>Sine of a binary angle (1024 steps per turn), scaled by TrigOne.</summary>
         public static long Sin(int angle)
         {
             var i = (angle >> 6) & 1023;
@@ -282,7 +286,7 @@ namespace Uohd.Physics
         }
 
         /// <summary>
-        ///     Horizontal extent from the center toward the unit direction (nx, ny) (Q16): the support
+        ///     Horizontal extent from the center toward the unit direction (nx, ny) (scaled by One): the support
         ///     of the footprint, a circle for spheres and standing barrels, a square for boxes and a
         ///     rectangle for lying barrels, so contacts happen at their sides rather than a bounding circle.
         /// </summary>
@@ -305,8 +309,8 @@ namespace Uohd.Physics
 
             var cos = Cos(s.Yaw);
             var sin = Sin(s.Yaw);
-            var along = (nx * cos + ny * sin) / One;
-            var across = (-nx * sin + ny * cos) / One;
+            var along = (nx * cos + ny * sin) / TrigOne;
+            var across = (-nx * sin + ny * cos) / TrigOne;
 
             return (System.Math.Abs(along) * half + System.Math.Abs(across) * halfAcross) / One;
         }
@@ -354,7 +358,7 @@ namespace Uohd.Physics
             int z;
             bool impassable;
 
-            return terrain.GetLand(x, y, out z, out impassable) ? ZToQ16(z) : fallback;
+            return terrain.GetLand(x, y, out z, out impassable) ? ZToQ(z) : fallback;
         }
 
         /// <summary>
@@ -380,7 +384,7 @@ namespace Uohd.Physics
 
             var buffer = Statics;
             var count = terrain.GetStatics(TileOf(x), TileOf(y), buffer);
-            var stepLimit = zRef + ZToQ16(StepUpZ);
+            var stepLimit = zRef + ZToQ(StepUpZ);
 
             for (var i = 0; i < count; i++)
             {
@@ -391,7 +395,7 @@ namespace Uohd.Physics
                     continue;
                 }
 
-                var surface = ZToQ16(s.Z + (s.Bridge ? s.Height / 2 : s.Height));
+                var surface = ZToQ(s.Z + (s.Bridge ? s.Height / 2 : s.Height));
 
                 if (surface <= stepLimit && surface > ground)
                 {
@@ -418,7 +422,7 @@ namespace Uohd.Physics
 
             var buffer = Statics;
             var count = terrain.GetStatics(x, y, buffer);
-            var low = zBottom + ZToQ16(StepUpZ);
+            var low = zBottom + ZToQ(StepUpZ);
             var high = zBottom + height;
 
             for (var i = 0; i < count; i++)
@@ -430,8 +434,8 @@ namespace Uohd.Physics
                     continue;
                 }
 
-                var sz = ZToQ16(s.Z);
-                var top = ZToQ16(s.Z + System.Math.Max(s.Height, 1));
+                var sz = ZToQ(s.Z);
+                var top = ZToQ(s.Z + System.Math.Max(s.Height, 1));
 
                 if (top > low && sz < high)
                 {
@@ -451,7 +455,7 @@ namespace Uohd.Physics
                 return true;
             }
 
-            return GroundAt(terrain, cx, cy, s.Z) - s.Z > ZToQ16(StepUpZ);
+            return GroundAt(terrain, cx, cy, s.Z) - s.Z > ZToQ(StepUpZ);
         }
 
         // ---------------------------------------------------------------- simulation
@@ -557,7 +561,7 @@ namespace Uohd.Physics
             {
                 var travelled = Isqrt(s.VX * s.VX + s.VY * s.VY);
 
-                if (ground < s.Z - ZToQ16(SnapDownZ) - travelled * SnapSlope / One)
+                if (ground < s.Z - ZToQ(SnapDownZ) - travelled * SnapSlope / One)
                 {
                     s.Grounded = false;
                     s.VZ = 0;
@@ -616,11 +620,11 @@ namespace Uohd.Physics
                     // A lying barrel only rolls across its axis.
                     var rx = -Sin(s.Yaw);
                     var ry = Cos(s.Yaw);
-                    var along = (gradX * rx + gradY * ry) / One;
+                    var along = (gradX * rx + gradY * ry) / TrigOne;
                     var a = -2 * Gravity * along / (3 * One);
 
-                    ax = a * rx / One;
-                    ay = a * ry / One;
+                    ax = a * rx / TrigOne;
+                    ay = a * ry / TrigOne;
                 }
             }
 
@@ -632,8 +636,8 @@ namespace Uohd.Physics
                 // Spin turns the axis; the barrel keeps rolling across its new axis.
                 var cos = Cos(s.Yaw);
                 var sin = Sin(s.Yaw);
-                var va = (s.VX * cos + s.VY * sin) / One;   // along the axis
-                var vr = (-s.VX * sin + s.VY * cos) / One;  // across it (rolling)
+                var va = (s.VX * cos + s.VY * sin) / TrigOne;   // along the axis
+                var vr = (-s.VX * sin + s.VY * cos) / TrigOne;  // across it (rolling)
 
                 s.Yaw = (s.Yaw + s.YawRate) & (Turn - 1);
                 s.YawRate = (int)(s.YawRate * SpinDamping / One);
@@ -648,8 +652,8 @@ namespace Uohd.Physics
 
                 cos = Cos(s.Yaw);
                 sin = Sin(s.Yaw);
-                s.VX = (va * cos - vr * sin) / One;
-                s.VY = (va * sin + vr * cos) / One;
+                s.VX = (va * cos - vr * sin) / TrigOne;
+                s.VY = (va * sin + vr * cos) / TrigOne;
             }
             else
             {
@@ -859,8 +863,8 @@ namespace Uohd.Physics
                 if (s.Shape == BodyShape.Barrel && !s.Upright)
                 {
                     // Off-centre along the axis, the push turns the barrel as well as rolling it.
-                    var lever = (-dx * Cos(s.Yaw) - dy * Sin(s.Yaw)) / One;
-                    var across = (-add * Sin(s.Yaw) / One * nx + add * Cos(s.Yaw) / One * ny) / One;
+                    var lever = (-dx * Cos(s.Yaw) - dy * Sin(s.Yaw)) / TrigOne;
+                    var across = (-add * Sin(s.Yaw) / TrigOne * nx + add * Cos(s.Yaw) / TrigOne * ny) / One;
 
                     s.YawRate += (int)(lever * across / One * SpinGain / One);
                 }
@@ -872,12 +876,12 @@ namespace Uohd.Physics
             return true;
         }
 
-        /// <summary>Q16 position of a mobile's feet from its tile and fine sub-position.</summary>
+        /// <summary>Position of a mobile's feet from its tile and signed fine sub-position.</summary>
         public static void MobilePosition(int tileX, int tileY, int subX, int subY, int z, out long x, out long y, out long zq)
         {
             x = FromTile(tileX, subX);
             y = FromTile(tileY, subY);
-            zq = ZToQ16(z);
+            zq = ZToQ(z);
         }
 
         private static void ClampSpeed(ref BodyState s)

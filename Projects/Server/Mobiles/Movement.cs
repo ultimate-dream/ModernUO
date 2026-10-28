@@ -21,29 +21,29 @@ namespace Server.Movement;
 
 public static class Movement
 {
-    // uohd: the tile and fine cell a step lands on while Mobile.Move checks it, so impassable items
-    // whose footprint (Uohd.World.Footprints) leaves that cell free don't block it.
+    // uohd: the tile a fine step lands on while Mobile.Move checks it. Impassable items there with a
+    // footprint (Uohd.World.Footprints) don't block the tile: Move has already swept the step
+    // against their footprints, with the body's radius.
     private static bool _hasFineTarget;
-    private static int _fineX, _fineY, _fineSubX, _fineSubY;
+    private static int _fineX, _fineY;
 
-    public static void SetFineTarget(int x, int y, int subX, int subY)
+    public static void SetFineTarget(int x, int y)
     {
         EnsureFootprints();
         _hasFineTarget = true;
         _fineX = x;
         _fineY = y;
-        _fineSubX = subX;
-        _fineSubY = subY;
     }
 
     public static void ClearFineTarget() => _hasFineTarget = false;
 
     /// <summary>
     ///     Whether impassable item <paramref name="itemId" /> on tile (x, y) blocks the step being
-    ///     checked: it does unless the step lands on that tile at a fine cell its footprint leaves free.
+    ///     checked: it does unless the step lands on that tile and the item has a footprint (which the
+    ///     sweep checks).
     /// </summary>
     public static bool ItemBlocks(int itemId, int x, int y) =>
-        !_hasFineTarget || x != _fineX || y != _fineY || Footprints.Blocks(itemId, _fineSubX, _fineSubY);
+        !_hasFineTarget || x != _fineX || y != _fineY || !Footprints.HasFootprint(itemId);
 
     public static void EnsureFootprints()
     {
@@ -54,45 +54,99 @@ public static class Movement
     }
 
     /// <summary>
-    ///     Whether a body at <paramref name="loc" /> may move to fine cell (subX, subY) of the same
-    ///     tile: no impassable item there whose footprint covers the cell and overlaps it vertically.
-    ///     Items that fill their whole tile don't count (the tile was entered past them already).
+    ///     How deep a body of <paramref name="radius" /> cells at height z, standing at fine
+    ///     sub-position (subX, subY) of tile (x, y), is in the impassable items that overlap it
+    ///     vertically, on that tile and the neighbours it reaches (Footprints.SumOverReach; 0 = clear).
     /// </summary>
-    public static bool CanStandFine(Map map, Point3D loc, int subX, int subY)
+    public static int FootprintOverlap(Map map, int x, int y, int z, int subX, int subY, int radius)
+    {
+        if (map == null || map == Map.Internal)
+        {
+            return 0;
+        }
+
+        EnsureFootprints();
+
+        return Footprints.SumOverReach(x, y, subX, subY, radius, (tx, ty, sx, sy, own) => TileOverlap(map, tx, ty, z, sx, sy, radius, own));
+    }
+
+    private static int TileOverlap(Map map, int x, int y, int z, int subX, int subY, int radius, bool ownTile)
+    {
+        var overlap = 0;
+        var floorZ = int.MinValue;
+        var reach = Footprints.FloorReach(z);
+
+        // The floor the body could stand on here: impassable items under it don't block.
+        foreach (var tile in map.Tiles.GetStaticAndMultiTiles(x, y))
+        {
+            floorZ = Floor(TileData.ItemTable[tile.ID & TileData.MaxItemValue], tile.Z, reach, floorZ);
+        }
+
+        foreach (var item in map.GetItemsAt(x, y))
+        {
+            if (item.Visible)
+            {
+                floorZ = Floor(TileData.ItemTable[item.ItemID & TileData.MaxItemValue], item.Z, reach, floorZ);
+            }
+        }
+
+        foreach (var tile in map.Tiles.GetStaticAndMultiTiles(x, y))
+        {
+            var id = tile.ID & TileData.MaxItemValue;
+            var data = TileData.ItemTable[id];
+
+            if (data.Impassable && Footprints.OverlapsBody(tile.Z, tile.Z + data.CalcHeight, z, floorZ))
+            {
+                overlap += Footprints.ItemOverlap(id, subX, subY, radius, ownTile);
+            }
+        }
+
+        foreach (var item in map.GetItemsAt(x, y))
+        {
+            var id = item.ItemID & TileData.MaxItemValue;
+            var data = TileData.ItemTable[id];
+
+            if (item.Visible && data.Impassable && Footprints.OverlapsBody(item.Z, item.Z + data.CalcHeight, z, floorZ))
+            {
+                overlap += Footprints.ItemOverlap(id, subX, subY, radius, ownTile);
+            }
+        }
+
+        return overlap;
+    }
+
+    // The higher of floorZ and a walkable (non-impassable) surface's top, if within reach.
+    private static int Floor(ItemData data, int z, int reach, int floorZ)
+    {
+        var top = z + data.Height;
+
+        return data.Surface && !data.Impassable && top <= reach && top > floorZ ? top : floorZ;
+    }
+
+    /// <summary>
+    ///     Whether a fine step of (dx, dy) units from <paramref name="loc" /> at (subX, subY) is
+    ///     allowed for a body of <paramref name="radius" /> cells at every point it passes
+    ///     (Footprints.CanSweep): it can't skip over a thin wall, leave a tile through one or press up
+    ///     against one, and a body already too close may only move away.
+    /// </summary>
+    public static bool CanSweepFine(Map map, Point3D loc, int subX, int subY, int dx, int dy, int radius)
     {
         if (map == null || map == Map.Internal)
         {
             return true;
         }
 
-        EnsureFootprints();
-        var top = loc.Z + 16;
+        var z = loc.Z;
 
-        foreach (var tile in map.Tiles.GetStaticAndMultiTiles(loc.X, loc.Y))
-        {
-            var id = tile.ID & TileData.MaxItemValue;
-            var data = TileData.ItemTable[id];
-
-            if (data.Impassable && Footprints.HasFootprint(id) && tile.Z + data.CalcHeight > loc.Z && top > tile.Z &&
-                Footprints.Blocks(id, subX, subY))
-            {
-                return false;
-            }
-        }
-
-        foreach (var item in map.GetItemsAt(loc))
-        {
-            var id = item.ItemID & TileData.MaxItemValue;
-            var data = TileData.ItemTable[id];
-
-            if (data.Impassable && Footprints.HasFootprint(id) &&
-                item.Z + data.CalcHeight > loc.Z && top > item.Z && Footprints.Blocks(id, subX, subY))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return Footprints.CanSweep(
+            loc.X,
+            loc.Y,
+            subX,
+            subY,
+            dx,
+            dy,
+            (tx, ty, sx, sy) => FootprintOverlap(map, tx, ty, z, sx, sy, radius)
+        );
     }
 
     // Movement implementation algorithm

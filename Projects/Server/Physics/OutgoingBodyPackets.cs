@@ -12,7 +12,7 @@ public static class OutgoingBodyPackets
     ///     (1 = grounded, 2 = asleep, 4 = upright), shape (BodyShape), yaw (uint16 binary angle) and
     ///     yaw rate (int16 per tick). Big-endian.
     /// </summary>
-    public const int BodyStatePacketLength = 37;
+    public const int BodyStatePacketLength = 35;
 
     public static void CreateBodyState(Span<byte> buffer, Serial serial, in BodyState s)
     {

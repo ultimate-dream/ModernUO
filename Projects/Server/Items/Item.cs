@@ -218,8 +218,9 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     private Layer m_Layer;
 
     private Point3D m_Location;
-    private byte _subPosition = Mobile.FineCenterPacked;
-    private int _fineDropRequest = -1;
+    private sbyte _subX, _subY;
+    private bool _hasFineDrop;
+    private sbyte _fineDropX, _fineDropY;
     private LootType m_LootType;
     private Map m_Map;
     private IEntity m_Parent; // Mobile, Item, or null=World
@@ -889,10 +890,11 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
     public virtual void Serialize(IGenericWriter writer)
     {
-        writer.Write(12); // version
+        writer.Write(13); // version
 
-        // 12: uohd fine sub-tile position
-        writer.Write(_subPosition);
+        // 13: uohd signed sub-position on the 22-unit grid
+        writer.Write(_subX);
+        writer.Write(_subY);
 
         var flags = SaveFlag.None;
 
@@ -1180,18 +1182,21 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     ///     Moves the Item to a given <paramref name="location" /> and <paramref name="map" />.
     /// </summary>
     /// <summary>
-    ///     uohd fine (sub-tile) position, packed as (SubX &lt;&lt; 4) | SubY; see Mobile's fine
+    ///     uohd signed sub-tile position (Mobile.FineMin..FineMax, 0 = tile centre); see Mobile's fine
     ///     positioning for the grid. Only meaningful for items in the world.
     /// </summary>
-    public byte PackedSubPosition => _subPosition;
+    public int SubX => _subX;
+
+    public int SubY => _subY;
 
     /// <summary>
     ///     Places a world item at a tile and fine sub-position, e.g. as physics moves it. A sub-position
     ///     change alone sends nothing: clients follow such items through their own updates.
     /// </summary>
-    public void SetFineLocation(Point3D location, byte packedSub)
+    public void SetFineLocation(Point3D location, int subX, int subY)
     {
-        _subPosition = packedSub;
+        _subX = (sbyte)subX;
+        _subY = (sbyte)subY;
 
         if (location != m_Location)
         {
@@ -1200,14 +1205,17 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     }
 
     /// <summary>
-    ///     Packed sub-tile position the next MoveToWorld() should use, or -1 for the tile center.
-    ///     Set by the drop request handler for the duration of a single drop.
+    ///     Sub-tile position the next MoveToWorld() should use instead of the tile centre. Set by the
+    ///     drop request handler for the duration of a single drop.
     /// </summary>
-    public int FineDropRequest
+    public void RequestFineDrop(int subX, int subY)
     {
-        get => _fineDropRequest;
-        set => _fineDropRequest = value;
+        _hasFineDrop = true;
+        _fineDropX = (sbyte)Math.Clamp(subX, Mobile.FineMin, Mobile.FineMax);
+        _fineDropY = (sbyte)Math.Clamp(subY, Mobile.FineMin, Mobile.FineMax);
     }
+
+    public void CancelFineDrop() => _hasFineDrop = false;
 
     public const byte FineFacingNone = 0xFF;
     public const int FineFacingCount = 16;
@@ -1234,7 +1242,8 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
         var oldLocation = GetWorldLocation();
         var oldRealLocation = m_Location;
 
-        _subPosition = _fineDropRequest >= 0 ? (byte)_fineDropRequest : Mobile.FineCenterPacked;
+        _subX = _hasFineDrop ? _fineDropX : Mobile.FineCenter;
+        _subY = _hasFineDrop ? _fineDropY : Mobile.FineCenter;
 
         // Register at the end instead: CanDecay() reads parent, map and location, none of which
         // are final yet.
@@ -2236,7 +2245,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     public void Bounce(Mobile from)
     {
         // A refused drop bounces back to where the item came from, not to the requested spot.
-        _fineDropRequest = -1;
+        _hasFineDrop = false;
 
         m_Parent?.RemoveItem(this);
         m_Parent = null;
@@ -2900,9 +2909,18 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
         switch (version)
         {
+            case 13:
+                {
+                    _subX = reader.ReadSByte();
+                    _subY = reader.ReadSByte();
+                    goto case 11;
+                }
             case 12:
                 {
-                    _subPosition = reader.ReadByte();
+                    // Packed (x << 4) | y on the retired 16x16 grid.
+                    var packed = reader.ReadByte();
+                    _subX = (sbyte)Mobile.FromLegacySub16(packed >> 4);
+                    _subY = (sbyte)Mobile.FromLegacySub16(packed & 0x0F);
                     goto case 11;
                 }
             case 11:

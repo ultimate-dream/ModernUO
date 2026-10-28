@@ -64,8 +64,8 @@ public partial class Cube : PhysicsItem, IPlacedByCommand
             return;
         }
 
-        var dx = (m.X - X) * Mobile.FineUnitsPerTile + (m.SubX - (PackedSubPosition >> 4));
-        var dy = (m.Y - Y) * Mobile.FineUnitsPerTile + (m.SubY - (PackedSubPosition & 0x0F));
+        var dx = (m.X - X) * Mobile.FineUnitsPerTile + (m.SubX - SubX);
+        var dy = (m.Y - Y) * Mobile.FineUnitsPerTile + (m.SubY - SubY);
 
         if (dx == 0 && dy == 0)
         {

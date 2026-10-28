@@ -11,7 +11,9 @@ namespace Server
     public class LightCycle
     {
         public const int DayLevel = 0;
-        public const int NightLevel = 12;
+        // uohd: darker than the stock 12, so that lights show up at night (the client's ambient
+        // floor is (32 - level) / 32: 50% here rather than 62.5%).
+        public const int NightLevel = 16;
         public const int DungeonLevel = 26;
         public const int JailLevel = 9;
 

@@ -60,9 +60,11 @@ public class PhysicsItemTests : IDisposable
         var dir = Direction.East | (running ? Direction.Running : 0);
         m.Direction = Direction.East;
 
-        for (var i = 0; i < tiles * 4; i++)
+        var step = Server.Mobile.FineStepDefault;
+
+        for (var i = 0; i < (tiles * Server.Mobile.FineUnitsPerTile + step - 1) / step; i++)
         {
-            m.MoveFine(dir, 4, 4);
+            m.MoveFine(dir, 4, step);
             RunFor(running ? 60 : 110);
         }
     }
@@ -84,9 +86,9 @@ public class PhysicsItemTests : IDisposable
 
         // Friction brings it to rest: after a while its position (including sub-tile) stops changing.
         RunFor(15000);
-        var rest = (sphere.Location, sphere.PackedSubPosition);
+        var rest = (sphere.Location, sphere.SubX, sphere.SubY);
         RunFor(2000);
-        Assert.Equal(rest, (sphere.Location, sphere.PackedSubPosition));
+        Assert.Equal(rest, (sphere.Location, sphere.SubX, sphere.SubY));
     }
 
     [Fact]
@@ -116,7 +118,7 @@ public class PhysicsItemTests : IDisposable
         RunFor(2000);
 
         Assert.Equal(new Point3D(1500, 1601, sphere.Z), sphere.Location);
-        Assert.Equal(0x88, sphere.PackedSubPosition);
+        Assert.Equal((0, 0), (sphere.SubX, sphere.SubY)); // the tile centre
     }
 
     [Fact]
@@ -129,7 +131,7 @@ public class PhysicsItemTests : IDisposable
         RunFor(5000);
 
         Assert.InRange(box.X, 1500, 1502);
-        Assert.True(box.X > 1500 || box.PackedSubPosition >> 4 > 8, $"the box should move east (at {box.Location})");
+        Assert.True(box.X > 1500 || box.SubX > 0, $"the box should move east (at {box.Location})");
     }
 
     [Fact]
@@ -180,6 +182,6 @@ public class PhysicsItemTests : IDisposable
         WalkEast(Walker(1497, 1600), 3, true);
         RunFor(15000);
 
-        Assert.True(target.X > 1503 || target.PackedSubPosition >> 4 > 8, $"the box should be knocked east (at {target.Location})");
+        Assert.True(target.X > 1503 || target.SubX > 0, $"the box should be knocked east (at {target.Location})");
     }
 }
