@@ -321,6 +321,8 @@ public static class Core
 
     public static int GlobalMaxUpdateRange { get; set; } = 24;
 
+    public static int LightRangeMargin { get; set; } = 6;
+
     public static int ScriptItems => _itemCount;
     public static int ScriptMobiles => _mobileCount;
 
