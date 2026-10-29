@@ -85,31 +85,31 @@ public class FootprintMovementTests : IDisposable
     [Fact]
     public void FootprintsAreLoaded()
     {
-        Assert.True(Footprints.HasFootprint(SouthEdgeWall));
+        Assert.True(Shapes.HasFootprint(SouthEdgeWall));
         // Signed sub-positions: the wall's strip is the tile's last rows (+7..+10).
-        Assert.True(Footprints.Blocks(SouthEdgeWall, 0, 10, 1));
-        Assert.False(Footprints.Blocks(SouthEdgeWall, 0, -6, 1));
+        Assert.True(Shapes.Blocks(SouthEdgeWall, 0, 10, 1));
+        Assert.False(Shapes.Blocks(SouthEdgeWall, 0, -6, 1));
 
         // A body reaches its radius beyond its centre: 6 cells from +1 touches row +7.
-        Assert.True(Footprints.Blocks(SouthEdgeWall, 0, 1, Footprints.BodyRadius));
-        Assert.False(Footprints.Blocks(SouthEdgeWall, 0, 0, Footprints.BodyRadius));
+        Assert.True(Shapes.Blocks(SouthEdgeWall, 0, 1, Shapes.BodyRadius));
+        Assert.False(Shapes.Blocks(SouthEdgeWall, 0, 0, Shapes.BodyRadius));
     }
 
     [Fact]
     public void BodyDisc_IsRoundAndReachesNeighbouringTiles()
     {
-        Assert.Equal(9, Footprints.FilledOverlap(0, 0, 1)); // radius 1: a 3x3 square
-        Assert.Equal(1, Footprints.FilledOverlap(0, 0, 0)); // the classic point body
+        Assert.Equal(9, Shapes.FilledOverlap(0, 0, 1)); // radius 1: a 3x3 square
+        Assert.Equal(1, Shapes.FilledOverlap(0, 0, 0)); // the classic point body
 
         // A body 6 cells from the north edge just reaches the tile to the north; one at the centre doesn't.
-        Footprints.Reach(-11 + Footprints.BodyRadius - 1, Footprints.BodyRadius, out var lo, out var hi);
+        Shapes.Reach(-11 + Shapes.BodyRadius - 1, Shapes.BodyRadius, out var lo, out var hi);
         Assert.Equal((-1, 0), (lo, hi));
-        Footprints.Reach(0, Footprints.BodyRadius, out lo, out hi);
+        Shapes.Reach(0, Shapes.BodyRadius, out lo, out hi);
         Assert.Equal((0, 0), (lo, hi));
 
         // Relative to the tile to the north, that body is at +16: one row of its disc is inside.
-        Assert.True(Footprints.FilledOverlap(0, -11 + Footprints.BodyRadius - 1 + 22, Footprints.BodyRadius) > 0);
-        Assert.Equal(0, Footprints.FilledOverlap(0, -11 + Footprints.BodyRadius + 22, Footprints.BodyRadius));
+        Assert.True(Shapes.FilledOverlap(0, -11 + Shapes.BodyRadius - 1 + 22, Shapes.BodyRadius) > 0);
+        Assert.Equal(0, Shapes.FilledOverlap(0, -11 + Shapes.BodyRadius + 22, Shapes.BodyRadius));
     }
 
     [Fact]
@@ -145,9 +145,9 @@ public class FootprintMovementTests : IDisposable
         // A two-cell wall at absolute y 5..6 of tile 0 (overlap > 0 there), crossed by one step.
         int Overlap(int tx, int ty, int sx, int sy) => ty == 0 && sy is >= 5 and <= 6 ? 3 : 0;
 
-        Assert.False(Footprints.CanSweep(0, 0, 0, 2, 0, 6, Overlap)); // lands at 8, beyond the wall
-        Assert.True(Footprints.CanSweep(0, 0, 0, -6, 0, 6, Overlap)); // lands at 0, short of it
-        Assert.True(Footprints.CanSweep(0, 0, 0, 2, 0, 0, Overlap));  // a turn
+        Assert.False(Shapes.CanSweep(0, 0, 0, 2, 0, 6, Overlap)); // lands at 8, beyond the wall
+        Assert.True(Shapes.CanSweep(0, 0, 0, -6, 0, 6, Overlap)); // lands at 0, short of it
+        Assert.True(Shapes.CanSweep(0, 0, 0, 2, 0, 0, Overlap));  // a turn
     }
 
     [Fact]
@@ -156,10 +156,10 @@ public class FootprintMovementTests : IDisposable
         // Depth falls off from the tile centre: 4 at the centre, 2 one cell away, 0 beyond.
         int Overlap(int tx, int ty, int sx, int sy) => Math.Max(0, 4 - 2 * Math.Max(Math.Abs(sx), Math.Abs(sy)));
 
-        Assert.True(Footprints.CanSweep(0, 0, 0, 0, 2, 0, Overlap));   // centre -> out
-        Assert.True(Footprints.CanSweep(0, 0, 1, 0, 2, 0, Overlap));   // shallower -> out
-        Assert.False(Footprints.CanSweep(0, 0, 1, 0, -1, 0, Overlap)); // shallower -> deeper
-        Assert.False(Footprints.CanSweep(0, 0, 1, 0, -2, 0, Overlap)); // through the deepest point
+        Assert.True(Shapes.CanSweep(0, 0, 0, 0, 2, 0, Overlap));   // centre -> out
+        Assert.True(Shapes.CanSweep(0, 0, 1, 0, 2, 0, Overlap));   // shallower -> out
+        Assert.False(Shapes.CanSweep(0, 0, 1, 0, -1, 0, Overlap)); // shallower -> deeper
+        Assert.False(Shapes.CanSweep(0, 0, 1, 0, -2, 0, Overlap)); // through the deepest point
     }
 
     // Britain's Sweet Dreams inn: a stone foundation (z 10..18) under the porch boards (z 20), with
@@ -174,8 +174,8 @@ public class FootprintMovementTests : IDisposable
     [InlineData(36, 56, 20, int.MinValue, false)] // above the head
     public void OverlapsBody_IgnoresWhatIsBuriedUnderAReachableFloor(int itemZ, int itemTop, int z, int floorZ, bool blocks)
     {
-        var floor = floorZ <= Footprints.FloorReach(z) ? floorZ : int.MinValue;
-        Assert.Equal(blocks, Footprints.OverlapsBody(itemZ, itemTop, z, floor));
+        var floor = floorZ <= Shapes.FloorReach(z) ? floorZ : int.MinValue;
+        Assert.Equal(blocks, Shapes.OverlapsBody(itemZ, itemTop, z, floor));
     }
 
     [Theory]
@@ -187,7 +187,7 @@ public class FootprintMovementTests : IDisposable
     [InlineData(0x241C, 10, -10, false)]    // far to the side: different screen columns
     public void IsBehind_ComparesScreenDepthWithinTheBodysColumns(int itemId, int subX, int subY, bool behind)
     {
-        Assert.Equal(behind, Footprints.IsBehind(itemId, subX, subY));
+        Assert.Equal(behind, Shapes.IsBehind(itemId, subX, subY));
     }
 
     [Theory]
@@ -199,7 +199,7 @@ public class FootprintMovementTests : IDisposable
     [InlineData(22 * 5 + 3, 5, 3)]
     public void Split_UsesCanonicalSubPositions(int abs, int tile, int sub)
     {
-        Footprints.Split(abs, out var t, out var s);
+        Shapes.Split(abs, out var t, out var s);
 
         Assert.Equal((tile, sub), (t, s));
     }
@@ -269,7 +269,7 @@ public class FootprintMovementTests : IDisposable
 
         for (var i = 0; i < 16; i++)
         {
-            walker.MoveFine(Direction.North, 0, Server.Mobile.FineStepDefault, Footprints.TileMoveRadius);
+            walker.MoveFine(Direction.North, 0, Server.Mobile.FineStepDefault, Shapes.TileMoveRadius);
         }
 
         Assert.Equal(1601, walker.Y);
@@ -281,7 +281,7 @@ public class FootprintMovementTests : IDisposable
     {
         // The wall art with no footprint fills its tile: walking up to it from the south, the body
         // stops its radius short of the seam instead of pressing its centre against it.
-        Assert.False(Footprints.HasFootprint(FullTileBlocker));
+        Assert.False(Shapes.HasFootprint(FullTileBlocker));
         var wall = new Item(FullTileBlocker) { Movable = false };
         wall.MoveToWorld(At(1500, 1600), _map);
         _created.Add(wall);

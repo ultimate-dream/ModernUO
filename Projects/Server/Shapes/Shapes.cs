@@ -1,10 +1,10 @@
-// uohd sub-tile footprints. CANONICAL COPY: shared/footprints/Footprints.cs in the uohd workspace.
-// `task shared:sync` copies it (and the footprint files) into the client and both servers; edit it
+// uohd shapes of the art (SHAPES.md). CANONICAL COPY: shared/shapes/Shapes.cs in the uohd workspace.
+// `task shared:sync` copies it (and the shape files) into the client and both servers; edit it
 // here and re-sync, never one of the copies. C# 7.3 (ServUO's language version), no dependencies:
 // it reads its JSON itself, the same way in all three.
 //
 // Mobiles stand anywhere on the 22x22 grid of fine cells per tile (PROTOCOL.md: signed
-// sub-positions -11..+10, 0 = tile centre; cell = sub + 11). The footprint files say, for
+// sub-positions -11..+10, 0 = tile centre; cell = sub + 11). The shape files say, for
 // impassable static items whose base doesn't cover the whole tile (walls, posts, trees,
 // statues...), which cells they actually stand on, separately for each purpose: collision
 // (movement), light (the client's shadows and lit wall faces) and sort (which side of the item a
@@ -12,8 +12,8 @@
 // Seats say where on a bench, chair or throne a sitter may be.
 //
 // Files (JSON Lines with comments: one JSON object per record, // and /* */ comments allowed):
-//   footprints.jsonl            generated from the art by scripts/footprints; never edited by hand
-//   footprints.overrides.jsonl  hand fixes, read after it; a record there replaces only what it gives
+//   shapes.jsonl            generated from the art by scripts/shapes; never edited by hand
+//   shapes.overrides.jsonl  hand fixes, read after it; a record there replaces only what it gives
 // A record:
 //   { "id": "0x00C8", "name": "stone wall", "rule": "extruded",
 //     "volumes": [ { "for": ["collide", "light", "sort"], "cells": [22 hex rows] } ],
@@ -37,7 +37,7 @@ using System.IO;
 
 namespace Uohd.World
 {
-    public static class Footprints
+    public static class Shapes
     {
         public const int Cells = 22;
 
@@ -175,7 +175,7 @@ namespace Uohd.World
         }
 
         /// <summary>
-        ///     Reads footprints.jsonl at `path`, then the footprints.overrides.jsonl beside it if there is
+        ///     Reads shapes.jsonl at `path`, then the shapes.overrides.jsonl beside it if there is
         ///     one. A missing file leaves every impassable item whole-tile.
         /// </summary>
         public static void Load(string path)

@@ -4207,7 +4207,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     /// </summary>
     /// <param name="bodyRadius">
     ///     Body radius in fine cells for this move; -1 uses <see cref="FineBodyRadius" />. AI tile moves
-    ///     pass Footprints.TileMoveRadius, the classic point body.
+    ///     pass Shapes.TileMoveRadius, the classic point body.
     /// </param>
     public bool MoveFine(Direction d, int fineDir, int fineStep, int bodyRadius = -1)
     {
@@ -4229,11 +4229,11 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
     /// <summary>
     ///     Radius in fine cells of the disc this mobile's body occupies: how close its centre comes to
-    ///     walls and other impassable items (Uohd.World.Footprints). The client predicts the player's
+    ///     walls and other impassable items (Uohd.World.Shapes). The client predicts the player's
     ///     steps with the same radius.
     /// </summary>
     public virtual int FineBodyRadius =>
-        Mounted ? Uohd.World.Footprints.MountedBodyRadius : Uohd.World.Footprints.BodyRadius;
+        Mounted ? Uohd.World.Shapes.MountedBodyRadius : Uohd.World.Shapes.BodyRadius;
 
     /// <summary>
     ///     Movement cost of a fine move, for throttling before the move runs.

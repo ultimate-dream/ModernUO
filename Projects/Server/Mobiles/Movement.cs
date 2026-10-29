@@ -22,7 +22,7 @@ namespace Server.Movement;
 public static class Movement
 {
     // uohd: the tile a fine step lands on while Mobile.Move checks it. Impassable items there with a
-    // footprint (Uohd.World.Footprints) don't block the tile: Move has already swept the step
+    // footprint (Uohd.World.Shapes) don't block the tile: Move has already swept the step
     // against their footprints, with the body's radius.
     private static bool _hasFineTarget;
     private static int _fineX, _fineY;
@@ -43,20 +43,20 @@ public static class Movement
     ///     sweep checks).
     /// </summary>
     public static bool ItemBlocks(int itemId, int x, int y) =>
-        !_hasFineTarget || x != _fineX || y != _fineY || !Footprints.HasFootprint(itemId);
+        !_hasFineTarget || x != _fineX || y != _fineY || !Shapes.HasFootprint(itemId);
 
     public static void EnsureFootprints()
     {
-        if (!Footprints.Loaded)
+        if (!Shapes.Loaded)
         {
-            Footprints.Load(Path.Combine(Core.BaseDirectory, "Data", "footprints.jsonl"));
+            Shapes.Load(Path.Combine(Core.BaseDirectory, "Data", "shapes.jsonl"));
         }
     }
 
     /// <summary>
     ///     How deep a body of <paramref name="radius" /> cells at height z, standing at fine
     ///     sub-position (subX, subY) of tile (x, y), is in the impassable items that overlap it
-    ///     vertically, on that tile and the neighbours it reaches (Footprints.SumOverReach; 0 = clear).
+    ///     vertically, on that tile and the neighbours it reaches (Shapes.SumOverReach; 0 = clear).
     /// </summary>
     public static int FootprintOverlap(Map map, int x, int y, int z, int subX, int subY, int radius)
     {
@@ -67,14 +67,14 @@ public static class Movement
 
         EnsureFootprints();
 
-        return Footprints.SumOverReach(x, y, subX, subY, radius, (tx, ty, sx, sy, own) => TileOverlap(map, tx, ty, z, sx, sy, radius, own));
+        return Shapes.SumOverReach(x, y, subX, subY, radius, (tx, ty, sx, sy, own) => TileOverlap(map, tx, ty, z, sx, sy, radius, own));
     }
 
     private static int TileOverlap(Map map, int x, int y, int z, int subX, int subY, int radius, bool ownTile)
     {
         var overlap = 0;
         var floorZ = int.MinValue;
-        var reach = Footprints.FloorReach(z);
+        var reach = Shapes.FloorReach(z);
 
         // The floor the body could stand on here: impassable items under it don't block.
         foreach (var tile in map.Tiles.GetStaticAndMultiTiles(x, y))
@@ -95,9 +95,9 @@ public static class Movement
             var id = tile.ID & TileData.MaxItemValue;
             var data = TileData.ItemTable[id];
 
-            if (data.Impassable && Footprints.OverlapsBody(tile.Z, tile.Z + data.CalcHeight, z, floorZ))
+            if (data.Impassable && Shapes.OverlapsBody(tile.Z, tile.Z + data.CalcHeight, z, floorZ))
             {
-                overlap += Footprints.ItemOverlap(id, subX, subY, radius, ownTile);
+                overlap += Shapes.ItemOverlap(id, subX, subY, radius, ownTile);
             }
         }
 
@@ -106,9 +106,9 @@ public static class Movement
             var id = item.ItemID & TileData.MaxItemValue;
             var data = TileData.ItemTable[id];
 
-            if (item.Visible && data.Impassable && Footprints.OverlapsBody(item.Z, item.Z + data.CalcHeight, z, floorZ))
+            if (item.Visible && data.Impassable && Shapes.OverlapsBody(item.Z, item.Z + data.CalcHeight, z, floorZ))
             {
-                overlap += Footprints.ItemOverlap(id, subX, subY, radius, ownTile);
+                overlap += Shapes.ItemOverlap(id, subX, subY, radius, ownTile);
             }
         }
 
@@ -126,7 +126,7 @@ public static class Movement
     /// <summary>
     ///     Whether a fine step of (dx, dy) units from <paramref name="loc" /> at (subX, subY) is
     ///     allowed for a body of <paramref name="radius" /> cells at every point it passes
-    ///     (Footprints.CanSweep): it can't skip over a thin wall, leave a tile through one or press up
+    ///     (Shapes.CanSweep): it can't skip over a thin wall, leave a tile through one or press up
     ///     against one, and a body already too close may only move away.
     /// </summary>
     public static bool CanSweepFine(Map map, Point3D loc, int subX, int subY, int dx, int dy, int radius)
@@ -138,7 +138,7 @@ public static class Movement
 
         var z = loc.Z;
 
-        return Footprints.CanSweep(
+        return Shapes.CanSweep(
             loc.X,
             loc.Y,
             subX,

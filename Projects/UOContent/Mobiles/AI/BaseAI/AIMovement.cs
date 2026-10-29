@@ -236,7 +236,7 @@ public abstract partial class BaseAI
     {
         MoveImpl.IgnoreMovableImpassables = Mobile.CanMoveOverObstacles && !Mobile.CanDestroyObstacles;
 
-        var result = Mobile.MoveFine(d, fineDir, units, wander ? -1 : Uohd.World.Footprints.TileMoveRadius);
+        var result = Mobile.MoveFine(d, fineDir, units, wander ? -1 : Uohd.World.Shapes.TileMoveRadius);
 
         MoveImpl.IgnoreMovableImpassables = false;
         return result;

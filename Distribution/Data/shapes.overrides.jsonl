@@ -1,6 +1,6 @@
-// uohd footprint overrides: hand fixes to footprints.jsonl (generated from the art). Read after it;
+// uohd shape overrides (SHAPES.md): hand fixes to shapes.jsonl (generated from the art). Read after it;
 // a record here replaces only the purposes and seat it gives, so one line fixes one thing. Give
-// every fix a reason in a comment. Format: shared/footprints/Footprints.cs. JSON Lines with //
+// every fix a reason in a comment. Format: shared/shapes/Shapes.cs. JSON Lines with //
 // and /* */ comments; a record may also span several lines.
 //
 // Examples (not in force):
