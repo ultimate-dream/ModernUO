@@ -6,7 +6,7 @@ namespace Server.Physics;
 ///     Feeds the shared sphere physics land and static tiles from a map's files (no dynamic items or
 ///     multis), the same inputs the uohd client reads, so both simulations see the same terrain.
 /// </summary>
-public sealed class MapSphereTerrain : ISphereTerrain
+public sealed class MapSphereTerrain : IProjectileTerrain
 {
     private readonly Map _map;
 
@@ -33,7 +33,9 @@ public sealed class MapSphereTerrain : ISphereTerrain
         return true;
     }
 
-    public int GetStatics(int x, int y, SphereStatic[] buffer)
+    public int GetStatics(int x, int y, SphereStatic[] buffer) => ReadStatics(x, y, buffer, false);
+
+    private int ReadStatics(int x, int y, SphereStatic[] buffer, bool multis)
     {
         if (!InBounds(x, y))
         {
@@ -42,7 +44,7 @@ public sealed class MapSphereTerrain : ISphereTerrain
 
         var count = 0;
 
-        foreach (var tile in _map.Tiles.GetStaticTiles(x, y))
+        foreach (var tile in (multis ? _map.Tiles.GetStaticAndMultiTiles(x, y) : _map.Tiles.GetStaticTiles(x, y)))
         {
             if (count == buffer.Length)
             {
@@ -53,12 +55,37 @@ public sealed class MapSphereTerrain : ISphereTerrain
 
             buffer[count++] = new SphereStatic
             {
+                Graphic = tile.ID,
+                Roof = (flags & TileFlag.Roof) != 0,
                 Z = tile.Z,
                 Height = tile.Height,
                 Impassable = (flags & TileFlag.Impassable) != 0,
                 Surface = (flags & TileFlag.Surface) != 0,
                 Bridge = (flags & TileFlag.Bridge) != 0
             };
+        }
+
+        return count;
+    }
+
+    public int GetProjectileStatics(int x, int y, SphereStatic[] buffer)
+    {
+        var count = ReadStatics(x, y, buffer, true);
+        if (_map == null || x < 0 || y < 0 || x >= _map.Width || y >= _map.Height)
+        {
+            return count;
+        }
+        var items = _map.GetItemsInRange<Item>(new Point3D(x, y, 0), 0);
+        foreach (Item item in items)
+        {
+            if (count == buffer.Length)
+            {
+                break;
+            }
+            var data = TileData.ItemTable[item.ItemID & TileData.MaxItemValue];
+            buffer[count++] = new SphereStatic { Graphic = item.ItemID, Z = item.Z, Height = data.Height,
+                Impassable = (data.Flags & TileFlag.Impassable) != 0, Surface = (data.Flags & TileFlag.Surface) != 0,
+                Bridge = (data.Flags & TileFlag.Bridge) != 0, Roof = (data.Flags & TileFlag.Roof) != 0 };
         }
 
         return count;

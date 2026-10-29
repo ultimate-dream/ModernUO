@@ -28,7 +28,11 @@ namespace Uohd.Physics
     {
         Sphere = 0,
         Box = 1,
-        Barrel = 2
+        Barrel = 2,
+        Firework = 3,
+        Spark = 4,
+        Flash = 5,
+        SparkFlash = 6
     }
 
     public struct BodyState
@@ -45,7 +49,8 @@ namespace Uohd.Physics
 
     public struct SphereStatic
     {
-        public int Z, Height;
+        public int Z, Height, Graphic;
+        public bool Roof;
         public bool Impassable, Surface, Bridge;
     }
 
@@ -56,6 +61,11 @@ namespace Uohd.Physics
 
         /// <summary>Static tiles at (x, y), written to buffer; returns how many.</summary>
         int GetStatics(int x, int y, SphereStatic[] buffer);
+    }
+
+    public interface IProjectileTerrain : ISphereTerrain
+    {
+        int GetProjectileStatics(int x, int y, SphereStatic[] buffer);
     }
 
     public static class SpherePhysics
@@ -599,6 +609,177 @@ namespace Uohd.Physics
             return impact;
         }
 
+        public static long FireworkRadius(BodyShape shape)
+        {
+            return shape == BodyShape.Spark ? FineUnit : FineUnit * 2;
+        }
+
+        public static bool IsFireworkFlash(BodyShape shape)
+        {
+            return shape == BodyShape.Flash || shape == BodyShape.SparkFlash;
+        }
+
+        private static int ProjectileStatics(ISphereTerrain terrain, int x, int y, SphereStatic[] buffer)
+        {
+            var projectileTerrain = terrain as IProjectileTerrain;
+            return projectileTerrain == null ? terrain.GetStatics(x, y, buffer) : projectileTerrain.GetProjectileStatics(x, y, buffer);
+        }
+
+        // A fine-cell sweep prevents fast indoor shots from skipping thin shape footprints.
+        private static bool ProjectileBlocked(ISphereTerrain terrain, long x, long y, long z, long radius)
+        {
+            if (_statics == null || _statics.Length < 256)
+            {
+                _statics = new SphereStatic[256];
+            }
+
+            // Match the shared body's interpolated land height, rather than creating tile-height steps.
+            var lx = (int)FloorDiv(x, One);
+            var ly = (int)FloorDiv(y, One);
+            var fx = x - lx * One;
+            var fy = y - ly * One;
+            var z00 = LandZAtTile(terrain, lx, ly, z);
+            var z10 = LandZAtTile(terrain, lx + 1, ly, z);
+            var z01 = LandZAtTile(terrain, lx, ly + 1, z);
+            var z11 = LandZAtTile(terrain, lx + 1, ly + 1, z);
+            var north = z00 + (z10 - z00) * fx / One;
+            var south = z01 + (z11 - z01) * fx / One;
+            if (z < north + (south - north) * fy / One)
+            {
+                return true;
+            }
+
+            for (var tx = TileOf(x - radius); tx <= TileOf(x + radius); tx++)
+            {
+                for (var ty = TileOf(y - radius); ty <= TileOf(y + radius); ty++)
+                {
+                    int landZ;
+                    bool impassable;
+                    if (!terrain.GetLand(tx, ty, out landZ, out impassable))
+                    {
+                        return true;
+                    }
+
+                    var count = ProjectileStatics(terrain, tx, ty, _statics);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var tile = _statics[i];
+                        if (!(tile.Impassable || tile.Surface || tile.Roof))
+                        {
+                            continue;
+                        }
+
+                        var bottom = ZToQ(tile.Z);
+                        var top = ZToQ(tile.Z + System.Math.Max(1, tile.Bridge ? tile.Height / 2 : tile.Height));
+                        if (z >= top || z + radius * 2 <= bottom)
+                        {
+                            continue;
+                        }
+
+                        var sx = (int)FloorDiv(x - tx * One, FineUnit);
+                        var sy = (int)FloorDiv(y - ty * One, FineUnit);
+                        if (Uohd.World.Shapes.Blocks(tile.Graphic, sx, sy, (int)(radius / FineUnit)))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        public static bool StepFirework(ref BodyState s, ISphereTerrain terrain)
+        {
+            if (s.Asleep || IsFireworkFlash(s.Shape))
+            {
+                return false;
+            }
+
+            s.VZ -= Gravity;
+            var length = System.Math.Max(System.Math.Abs(s.VX), System.Math.Max(System.Math.Abs(s.VY), System.Math.Abs(s.VZ)));
+            var steps = (int)System.Math.Max(1, (length + FineUnit - 1) / FineUnit);
+            // Bound malformed snapshots without changing normal high-speed trajectories.
+            steps = System.Math.Min(steps, 512);
+            var impact = false;
+            var radius = FireworkRadius(s.Shape);
+            for (var i = 0; i < steps; i++)
+            {
+                var dx = s.VX / steps;
+                var dy = s.VY / steps;
+                var dz = s.VZ / steps;
+                if (ProjectileBlocked(terrain, s.X + dx, s.Y, s.Z, radius))
+                {
+                    s.VX = -s.VX * WallRestitution / One;
+                    impact = true;
+                }
+                else
+                {
+                    s.X += dx;
+                }
+                if (ProjectileBlocked(terrain, s.X, s.Y + dy, s.Z, radius))
+                {
+                    s.VY = -s.VY * WallRestitution / One;
+                    impact = true;
+                }
+                else
+                {
+                    s.Y += dy;
+                }
+                if (ProjectileBlocked(terrain, s.X, s.Y, s.Z + dz, radius))
+                {
+                    s.VZ = -s.VZ * GroundRestitution / One;
+                    impact = true;
+                }
+                else
+                {
+                    s.Z += dz;
+                }
+                // One contact event per tick, with the body left outside the obstacle.
+                if (impact)
+                {
+                    break;
+                }
+            }
+            return impact;
+        }
+
+        /// <summary>Ballistic launch; samples ceilings along the route and shortens flight indoors.</summary>
+        public static BodyState LaunchFirework(ISphereTerrain terrain, long x, long y, long z, long targetX, long targetY, long targetZ)
+        {
+            var radius = FireworkRadius(BodyShape.Firework);
+            var apex = System.Math.Max(z, targetZ) + One * 2;
+            var buffer = new SphereStatic[256];
+            var samples = (int)(System.Math.Max(System.Math.Abs(targetX - x), System.Math.Abs(targetY - y)) / (One / 2)) + 1;
+            for (var i = 0; i <= samples; i++)
+            {
+                var px = x + (targetX - x) * i / samples;
+                var py = y + (targetY - y) * i / samples;
+                var count = ProjectileStatics(terrain, TileOf(px), TileOf(py), buffer);
+                for (var j = 0; j < count; j++)
+                {
+                    var tile = buffer[j];
+                    var ceiling = ZToQ(tile.Z);
+                    if ((tile.Surface || tile.Roof || tile.Impassable) && ceiling > System.Math.Max(z, targetZ) + radius * 2)
+                    {
+                        apex = System.Math.Min(apex, ceiling - radius * 2 - FineUnit);
+                    }
+                }
+            }
+
+            apex = System.Math.Max(apex, System.Math.Max(z, targetZ) + FineUnit);
+            // For semi-implicit Euler, z(n) = z0 + n*vz - g*n*(n+1)/2.
+            var up = System.Math.Sqrt(2.0 * (apex - z) / Gravity);
+            var down = System.Math.Sqrt(2.0 * (apex - targetZ) / Gravity);
+            var ticks = System.Math.Max(2, (int)System.Math.Floor(up + down));
+            return new BodyState
+            {
+                Shape = BodyShape.Firework, X = x, Y = y, Z = z,
+                VX = (targetX - x) / ticks, VY = (targetY - y) / ticks,
+                VZ = (targetZ - z) / ticks + Gravity * (ticks + 1) / 2
+            };
+        }
+
         // Slope pull, friction and spin while on the ground. True when the body comes to rest.
         private static bool GroundMotion(ref BodyState s, ISphereTerrain terrain)
         {
@@ -893,6 +1074,204 @@ namespace Uohd.Physics
                 s.VX = s.VX * MaxSpeed / speed;
                 s.VY = s.VY * MaxSpeed / speed;
             }
+        }
+    }
+}
+
+namespace Uohd.Physics
+{
+    public struct FireworkParticle
+    {
+        public BodyState Body;
+        public int Life, Hue;
+    }
+
+    // All random draws, including the palette, happen in this shared fixed-tick state machine.
+    public sealed class FireworkBurst
+    {
+        public const int ParticleCount = 27; // shell, flash, 25 sparks (each slot can finish as a small flash)
+        public const int ShellLife = 160;
+        public const int SparkLifeMin = 10;
+        public const int SparkLifeMax = 100;
+        public const int SparkFlashLife = 4;
+        public const int MaxTicks = ShellLife + SparkLifeMax + SparkFlashLife;
+        public readonly FireworkParticle[] Particles = new FireworkParticle[ParticleCount];
+        public readonly uint Seed;
+        public readonly BodyState Launch;
+        public uint RandomState;
+        public int Tick, Palette;
+        public bool Finished;
+        public static readonly int[][] Palettes =
+        {
+            new[] { 33, 43, 53 }, new[] { 63, 73, 83 }, new[] { 93, 103, 113 }, new[] { 53, 83, 113, 1153 }
+        };
+
+        public FireworkBurst(uint seed, BodyState launch)
+        {
+            Seed = seed;
+            Launch = launch;
+            RandomState = seed == 0 ? 0x6D2B79F5u : seed;
+            Palette = Next(Palettes.Length);
+            Particles[0] = new FireworkParticle { Body = launch, Life = ShellLife, Hue = Palettes[Palette][0] };
+        }
+
+        private int Next(int max)
+        {
+            // Explicit unchecked arithmetic gives identical streams on checked and unchecked builds.
+            unchecked
+            {
+                var x = RandomState;
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                RandomState = x;
+                return (int)(x % (uint)max);
+            }
+        }
+
+        public void Step(ISphereTerrain terrain)
+        {
+            if (Finished)
+            {
+                return;
+            }
+            Tick++;
+            var alive = false;
+            // Reverse order means newly created sparks first move on the following tick.
+            for (var i = ParticleCount - 1; i >= 0; i--)
+            {
+                if (Particles[i].Life <= 0)
+                {
+                    continue;
+                }
+                var impact = SpherePhysics.StepFirework(ref Particles[i].Body, terrain);
+                Particles[i].Life--;
+                if (i == 0 && (Particles[i].Life == 0 || impact && Next(2) == 0))
+                {
+                    Particles[0].Life = 0;
+                    Explode();
+                    alive = true;
+                }
+                else if (Particles[i].Life == 0 && Particles[i].Body.Shape == BodyShape.Spark && Next(4) != 0)
+                {
+                    // Reuse the spark's slot: secondary flashes produce no further particles.
+                    Particles[i].Body.Shape = BodyShape.SparkFlash;
+                    Particles[i].Body.Asleep = true;
+                    Particles[i].Body.VX = Particles[i].Body.VY = Particles[i].Body.VZ = 0;
+                    Particles[i].Life = SparkFlashLife;
+                }
+                alive |= Particles[i].Life > 0;
+            }
+            Finished = !alive;
+        }
+
+        private void Explode()
+        {
+            var shell = Particles[0].Body;
+            var flash = shell;
+            flash.Shape = BodyShape.Flash;
+            flash.Asleep = true;
+            flash.VX = flash.VY = flash.VZ = 0;
+            Particles[1] = new FireworkParticle { Body = flash, Life = 8, Hue = Particles[0].Hue };
+            for (var i = 2; i < ParticleCount; i++)
+            {
+                var angle = Next(SpherePhysics.Turn);
+                var speed = SpherePhysics.One * (8 + Next(15)) / 100;
+                var spark = shell;
+                spark.Shape = BodyShape.Spark;
+                spark.VX = SpherePhysics.Cos(angle) * speed / SpherePhysics.TrigOne;
+                spark.VY = SpherePhysics.Sin(angle) * speed / SpherePhysics.TrigOne;
+                spark.VZ = SpherePhysics.One * (-8 + Next(37)) / 100;
+                var hues = Palettes[Palette];
+                Particles[i] = new FireworkParticle { Body = spark, Hue = hues[Next(hues.Length)], Life = SparkLifetime() };
+            }
+        }
+
+        private int SparkLifetime()
+        {
+            // Inverse CDF of a truncated t^-2 density, quantized to ticks. Integer arithmetic
+            // keeps every lifetime identical across runtimes; a finite tail bounds simulation cost.
+            const int resolution = 1 << 24;
+            const long upper = SparkLifeMax + 1;
+            var u = Next(resolution);
+            return (int)(SparkLifeMin * upper * resolution /
+                (upper * resolution - (long)u * (upper - SparkLifeMin)));
+        }
+
+        public uint Checksum()
+        {
+            unchecked
+            {
+                uint h = 2166136261;
+                h = (h ^ RandomState) * 16777619;
+                h = (h ^ (uint)Tick) * 16777619;
+                h = (h ^ (uint)Palette) * 16777619;
+                for (var i = 0; i < ParticleCount; i++)
+                {
+                    var p = Particles[i];
+                    h = (h ^ (uint)p.Life) * 16777619;
+                    if (p.Life <= 0) { continue; }
+                    h = (h ^ (uint)p.Hue) * 16777619;
+                    h = (h ^ (uint)p.Body.Shape) * 16777619;
+                    h = (h ^ (uint)p.Body.X) * 16777619;
+                    h = (h ^ (uint)p.Body.Y) * 16777619;
+                    h = (h ^ (uint)p.Body.Z) * 16777619;
+                    h = (h ^ (uint)p.Body.VX) * 16777619;
+                    h = (h ^ (uint)p.Body.VY) * 16777619;
+                    h = (h ^ (uint)p.Body.VZ) * 16777619;
+                }
+                return h;
+            }
+        }
+    }
+
+    // 0xBF/0x78, v2. Normal messages carry only the launch, seed, age and checksum.
+    // Full particle state is sent only in response to a client's mismatch/catch-up request.
+    public static class FireworkWire
+    {
+        public const int Subcommand = 0x78;
+        public const byte Version = 2;
+        public static void Put(byte[] bytes, ref int offset, uint value)
+        {
+            bytes[offset++] = (byte)(value >> 24); bytes[offset++] = (byte)(value >> 16);
+            bytes[offset++] = (byte)(value >> 8); bytes[offset++] = (byte)value;
+        }
+        public static uint Get(byte[] bytes, ref int offset)
+        {
+            return unchecked((uint)(bytes[offset++] << 24 | bytes[offset++] << 16 | bytes[offset++] << 8 | bytes[offset++]));
+        }
+        public static void PutBody(byte[] bytes, ref int offset, BodyState body)
+        {
+            Put(bytes, ref offset, unchecked((uint)body.X)); Put(bytes, ref offset, unchecked((uint)body.Y)); Put(bytes, ref offset, unchecked((uint)body.Z));
+            Put(bytes, ref offset, unchecked((uint)body.VX)); Put(bytes, ref offset, unchecked((uint)body.VY)); Put(bytes, ref offset, unchecked((uint)body.VZ));
+        }
+        public static BodyState GetBody(byte[] bytes, ref int offset, BodyShape shape)
+        {
+            return new BodyState { Shape = shape, X = unchecked((int)Get(bytes, ref offset)), Y = unchecked((int)Get(bytes, ref offset)),
+                Z = unchecked((int)Get(bytes, ref offset)), VX = unchecked((int)Get(bytes, ref offset)), VY = unchecked((int)Get(bytes, ref offset)), VZ = unchecked((int)Get(bytes, ref offset)) };
+        }
+        public static byte[] Encode(uint id, FireworkBurst burst, bool correction)
+        {
+            var bytes = new byte[correction ? 946 : 47];
+            bytes[0] = 0xBF; bytes[1] = (byte)(bytes.Length >> 8); bytes[2] = (byte)bytes.Length;
+            bytes[3] = 0; bytes[4] = Subcommand;
+            bytes[5] = Version; bytes[6] = correction ? (byte)1 : (byte)0;
+            var offset = 7;
+            Put(bytes, ref offset, id); Put(bytes, ref offset, burst.Seed); Put(bytes, ref offset, (uint)burst.Tick);
+            Put(bytes, ref offset, burst.Checksum()); PutBody(bytes, ref offset, burst.Launch);
+            if (correction)
+            {
+                Put(bytes, ref offset, burst.RandomState); Put(bytes, ref offset, (uint)burst.Palette);
+                for (var i = 0; i < FireworkBurst.ParticleCount; i++)
+                {
+                    var p = burst.Particles[i];
+                    Put(bytes, ref offset, (uint)p.Life); Put(bytes, ref offset, (uint)p.Hue);
+                    bytes[offset++] = (byte)p.Body.Shape;
+                    PutBody(bytes, ref offset, p.Body);
+                }
+            }
+            // Exact lengths are derived from the writer, so no padding is interpreted as a packet.
+            System.Array.Resize(ref bytes, offset);
+            bytes[1] = (byte)(offset >> 8); bytes[2] = (byte)offset;
+            return bytes;
         }
     }
 }
