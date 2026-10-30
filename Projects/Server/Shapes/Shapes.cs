@@ -137,6 +137,29 @@ namespace Uohd.World
         {
             public uint[] Collide, Light, Sort;
             public Seat Seat;
+            public Structure Structural;
+        }
+
+        // Structural metadata is independent of existing purpose footprints. Reading it must not
+        // change movement or the current lighting engine.
+        public sealed class Structure
+        {
+            public string Class, Facing;
+            public int Top, ArtTop;
+            public uint[] Cells;
+            public readonly List<StructuralAperture> Apertures = new List<StructuralAperture>();
+        }
+
+        public sealed class StructuralAperture
+        {
+            public int Start, End, Sill, Lintel;
+            public bool Passable;
+        }
+
+        public static Structure GetStructure(int itemId)
+        {
+            Entry e;
+            return _entries.TryGetValue(itemId, out e) ? e.Structural : null;
         }
 
         private static readonly Dictionary<int, Entry> _entries = new Dictionary<int, Entry>();
@@ -279,6 +302,41 @@ namespace Uohd.World
                 entry.Collide = collide ?? entry.Collide;
                 entry.Light = light ?? entry.Light;
                 entry.Sort = sort ?? entry.Sort;
+            }
+
+            object structure;
+            if (record.TryGetValue("structure", out structure))
+            {
+                var s = structure as Dictionary<string, object>;
+                if (s == null) { throw new FormatException("Invalid shape structure."); }
+                object classValue, facingValue, apertures;
+                s.TryGetValue("class", out classValue);
+                s.TryGetValue("facing", out facingValue);
+                var value = new Structure
+                {
+                    Class = classValue as string ?? "none", Facing = facingValue as string ?? "none",
+                    Top = Int(s, "top", 0), ArtTop = Int(s, "artTop", Int(s, "top", 0)),
+                    Cells = s.ContainsKey("cells") || s.ContainsKey("box") || s.ContainsKey("circle") ? VolumeCells(s) : null
+                };
+                if (value.Top < 0) { throw new FormatException("Negative structure height."); }
+                if (s.TryGetValue("apertures", out apertures) && apertures is List<object>)
+                {
+                    foreach (var hole in (List<object>)apertures)
+                    {
+                        var a = hole as Dictionary<string, object>;
+                        if (a == null) { throw new FormatException("Invalid aperture."); }
+                        object pass;
+                        var aperture = new StructuralAperture
+                        {
+                            Start = Int(a, "start", 0), End = Int(a, "end", 22), Sill = Int(a, "sill", 0),
+                            Lintel = Int(a, "lintel", value.Top), Passable = a.TryGetValue("passable", out pass) && pass is bool && (bool)pass
+                        };
+                        if (aperture.Start < 0 || aperture.End > 22 || aperture.End <= aperture.Start || aperture.Sill < 0 || aperture.Lintel > value.Top || aperture.Lintel <= aperture.Sill)
+                        { throw new FormatException("Aperture outside structure."); }
+                        value.Apertures.Add(aperture);
+                    }
+                }
+                entry.Structural = value;
             }
 
             object seat;

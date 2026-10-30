@@ -138,7 +138,12 @@ namespace Server.Multis
 
                 return m_Current;
             }
-            set => m_Current = value;
+            set
+            {
+                Server.Enclosures.EnclosureEvents.Notify(Map, Location, this, false, true);
+                m_Current = value;
+                Server.Enclosures.EnclosureEvents.Notify(Map, Location, this, true, true);
+            }
         }
 
         public DesignState DesignState

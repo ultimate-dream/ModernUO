@@ -690,6 +690,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
         }
 
         GetSector(p).OnEnter(item);
+        Enclosures.EnclosureEvents.NotifyItem(this, item.Location, item, true);
 
         if (item is BaseMulti m)
         {
@@ -699,6 +700,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
             var end = GetMultiMaxSector(m.Location, mcl);
 
             AddMulti(m, start, end);
+            Enclosures.EnclosureEvents.Notify(this, item.Location, m, true, true);
         }
     }
 
@@ -728,6 +730,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
         }
 
         GetSector(p).OnLeave(item);
+        Enclosures.EnclosureEvents.NotifyItem(this, item.Location, item, false);
 
         if (item is BaseMulti m)
         {
@@ -737,6 +740,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
             var end = GetMultiMaxSector(m.Location, mcl);
 
             RemoveMulti(m, start, end);
+            Enclosures.EnclosureEvents.Notify(this, item.Location, m, false, true);
         }
     }
 
@@ -802,6 +806,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
             return;
         }
 
+        Enclosures.EnclosureEvents.NotifyItem(this, item.Location, item, true);
         var oldSector = GetSector(oldLocation);
         var newSector = GetSector(item.Location);
 
@@ -817,6 +822,9 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
 
             var start = GetMultiMinSector(m.Location, mcl);
             var end = GetMultiMaxSector(m.Location, mcl);
+
+            Enclosures.EnclosureEvents.Notify(this, oldLocation, m, false, false);
+            Enclosures.EnclosureEvents.Notify(this, item.Location, m, true, false);
 
             var oldStart = GetMultiMinSector(oldLocation, mcl);
             var oldEnd = GetMultiMaxSector(oldLocation, mcl);

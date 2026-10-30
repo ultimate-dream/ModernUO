@@ -85,6 +85,8 @@ public abstract partial class BaseMulti : Item
 
     public virtual bool AllowsRelativeDrop => false;
 
+    public virtual bool EnclosureMobile { get { return false; } }
+
     public virtual MultiComponentList Components => MultiData.GetComponents(ItemID);
 
     /// <summary>

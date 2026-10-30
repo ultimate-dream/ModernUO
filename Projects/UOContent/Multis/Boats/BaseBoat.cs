@@ -22,6 +22,8 @@ namespace Server.Multis
     [SerializationGenerator(5, false)]
     public abstract partial class BaseBoat : BaseMulti
     {
+        public override bool EnclosureMobile { get { return true; } }
+
         private void MigrateFrom(V4Content content)
         {
             _mapItem = content.MapItem;
