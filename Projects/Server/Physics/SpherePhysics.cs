@@ -147,6 +147,23 @@ namespace Uohd.Physics
         [System.ThreadStatic]
         private static SphereStatic[] _statics;
 
+        private struct RoofPlacement
+        {
+            public Uohd.World.ShapeGeometry Geometry;
+            public Uohd.World.Shapes.Structure Wall;
+            public int X, Y, Z;
+        }
+        [System.ThreadStatic] private static RoofPlacement[] _roofPieces;
+        [System.ThreadStatic] private static RoofPlacement[] _roofWalls;
+        [System.ThreadStatic] private static Uohd.World.RoofJointCache _roofJoints;
+
+        private static void AddRoofPiece(ref RoofPlacement[] buffer, ref int count, RoofPlacement piece)
+        {
+            if (buffer == null) { buffer = new RoofPlacement[64]; }
+            else if (count == buffer.Length) { System.Array.Resize(ref buffer, buffer.Length * 2); }
+            buffer[count++] = piece;
+        }
+
         // ---------------------------------------------------------------- units
 
         public static long ZToQ(int z)
@@ -681,11 +698,13 @@ namespace Uohd.Physics
 
             int left = TileOf(x - radius), right = TileOf(x + radius);
             int northTile = TileOf(y - radius), southTile = TileOf(y + radius);
+            int roofs = 0, walls = 0;
+            int roofReach = Uohd.World.Shapes.RoofTileReach;
             // Roof eaves may extend beyond their owner tile. Neighbouring placements contribute
             // only reviewed roof geometry; unknown neighbours do not close the current tile.
-            for (var tx = left - 1; tx <= right + 1; tx++)
+            for (var tx = left - roofReach; tx <= right + roofReach; tx++)
             {
-                for (var ty = northTile - 1; ty <= southTile + 1; ty++)
+                for (var ty = northTile - roofReach; ty <= southTile + roofReach; ty++)
                 {
                     bool ownTile = tx >= left && tx <= right && ty >= northTile && ty <= southTile;
                     int landZ;
@@ -705,13 +724,19 @@ namespace Uohd.Physics
                             continue;
                         }
 
-                        var geometry = tile.Roof ? Uohd.World.Shapes.GetGeometry(tile.Graphic) : null;
-                        if (geometry != null && geometry.Detailed && geometry.Parts.Length > 0)
+                        var geometry = tile.Roof || tile.Surface ? Uohd.World.Shapes.GetGeometry(tile.Graphic) : null;
+                        if (geometry != null && geometry.Detailed && geometry.Parts.Length > 0 && (tile.Roof || geometry.RoofPitch >= 0))
                         {
                             if (ProjectileRoofBlocked(geometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                            if (geometry.RoofPitch >= 0)
+                                AddRoofPiece(ref _roofPieces, ref roofs, new RoofPlacement { Geometry = geometry, X = tx, Y = ty, Z = tile.Z });
                             continue;
                         }
                         if (!ownTile) { continue; }
+
+                        var structure = Uohd.World.Shapes.GetStructure(tile.Graphic);
+                        if (structure != null && (structure.Class == "wall" || structure.Class == "opening"))
+                            AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, X = tx, Y = ty, Z = tile.Z });
 
                         var bottom = ZToQ(tile.Z);
                         var top = ZToQ(tile.Z + System.Math.Max(1, tile.Bridge ? tile.Height / 2 : tile.Height));
@@ -730,6 +755,18 @@ namespace Uohd.Physics
                 }
             }
 
+            if (roofs != 0 && walls != 0)
+            {
+                if (_roofJoints == null) { _roofJoints = new Uohd.World.RoofJointCache(); }
+                const int unit = Uohd.World.ShapeGeometry.Unit;
+                for (int wi = 0; wi < walls; wi++) for (int ri = 0; ri < roofs; ri++)
+                {
+                    var wall = _roofWalls[wi]; var roof = _roofPieces[ri];
+                    var offset = new Uohd.World.ShapePoint((roof.X-wall.X)*22*unit, (roof.Y-wall.Y)*22*unit, (roof.Z-wall.Z)*unit);
+                    var joint = _roofJoints.Get(wall.Wall, roof.Geometry, offset);
+                    if (joint != null && ProjectileRoofBlocked(joint, wall.X, wall.Y, wall.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                }
+            }
             return false;
         }
 

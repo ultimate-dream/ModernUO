@@ -9,6 +9,28 @@ namespace Uohd.World
 {
     public static partial class Shapes
     {
+        private static int _roofTileReach = -1;
+        /// <summary>Owner tiles to search for finite roof overhangs. Cached per loaded table.</summary>
+        public static int RoofTileReach
+        {
+            get
+            {
+                if (_roofTileReach >= 0) { return _roofTileReach; }
+                int reach=1;
+                foreach(var pair in _entries)
+                {
+                    var geometry=GetGeometry(pair.Key);
+                    if(geometry==null || !geometry.Detailed || geometry.RoofPitch<0) { continue; }
+                    foreach(var p in geometry.Parts)
+                    {
+                        if(!geometry.Materials[p.MaterialIndex].Collides) { continue; }
+                        int overhang=Math.Max(Math.Max(-p.X0,-p.Y0),Math.Max(p.X1-22,p.Y1-22));
+                        reach=Math.Max(reach,(overhang+21)/22);
+                    }
+                }
+                return _roofTileReach=reach;
+            }
+        }
         /// <summary>Cached local geometry; existing footprints and structure remain independent.</summary>
         public static ShapeGeometry GetGeometry(int graphic)
         {
@@ -91,11 +113,26 @@ namespace Uohd.World
                     { var vertex=vertices[i] as List<object>;if(vertex==null||vertex.Count!=3) { throw new FormatException("Polygon vertices need three integers."); }
                         polygon[i]=new[] {GeometryInt(vertex[0]),GeometryInt(vertex[1]),GeometryInt(vertex[2])}; }
                 }
-                parts.Add(new ShapePart(GeometryInt(p,"id"),GeometryInt(p,"material"),GeometryInts(p,"bounds",6),k,GeometryBool(p,"support"),GeometryBool(p,"passable"),GeometryString(p,"role","body"),cells,p.TryGetValue("topPlane",out optional)&&optional!=null?GeometryInts(p,"topPlane",3):null,polygon,p.TryGetValue("polygonScale",out optional)&&optional!=null?GeometryInt(optional):1,p.TryGetValue("halfOpenEdges",out optional)&&optional!=null&&GeometryBool(p,"halfOpenEdges")));
+                ShapePrism prism=null;
+                if(p.TryGetValue("prism",out optional)&&optional!=null)
+                {
+                    if(GeometryInt(o,"version")<3) { throw new FormatException("Convex prisms need geometry version 3."); }
+                    var solid=optional as Dictionary<string,object>;
+                    if(solid==null) { throw new FormatException("Invalid convex prism."); }
+                    var polygon2=GeometryList(solid,"footprint",8);var footprint=new int[polygon2.Count][];
+                    for(int i=0;i<footprint.Length;i++)
+                    { var point=polygon2[i] as List<object>;if(point==null||point.Count!=2) { throw new FormatException("Prism footprint vertices need two fixed-point integers."); } footprint[i]=new[]{GeometryInt(point[0]),GeometryInt(point[1])}; }
+                    prism=new ShapePrism(footprint,GeometryInts(solid,"lower",4),GeometryInts(solid,"upper",4));
+                }
+                int opticalGroup=p.TryGetValue("opticalGroup",out optional)&&optional!=null?GeometryInt(optional):0;
+                if(opticalGroup!=0&&GeometryInt(o,"version")<3) { throw new FormatException("Optical unions need geometry version 3."); }
+                parts.Add(new ShapePart(GeometryInt(p,"id"),GeometryInt(p,"material"),GeometryInts(p,"bounds",6),k,GeometryBool(p,"support"),GeometryBool(p,"passable"),GeometryString(p,"role","body"),cells,p.TryGetValue("topPlane",out optional)&&optional!=null?GeometryInts(p,"topPlane",3):null,polygon,p.TryGetValue("polygonScale",out optional)&&optional!=null?GeometryInt(optional):1,p.TryGetValue("halfOpenEdges",out optional)&&optional!=null&&GeometryBool(p,"halfOpenEdges"),prism,opticalGroup));
             }
             if(GeometryInt(o,"version")==1 && (materials.Exists(m=>m.Backlight!=0)||parts.Exists(p=>p.Polygon!=null)))
             { throw new FormatException("Polygon sheets and backlight need geometry version 2."); }
-            return new ShapeGeometry(source,confidence,basis,ascent,materials.ToArray(),parts.ToArray());
+            int roofPitch=o.TryGetValue("roofPitch",out var pitch)&&pitch!=null?GeometryInt(pitch):-1;
+            if(roofPitch!=-1&&GeometryInt(o,"version")<3) { throw new FormatException("Roof assembly metadata needs geometry version 3."); }
+            return new ShapeGeometry(source,confidence,basis,ascent,materials.ToArray(),parts.ToArray(),true,roofPitch);
         }
 
         /// <summary>Explicit compatibility compiler, also used by the offline generator.</summary>

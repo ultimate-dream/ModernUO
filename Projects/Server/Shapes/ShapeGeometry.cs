@@ -53,11 +53,13 @@ namespace Uohd.World
     public sealed class ShapePart
     {
         public readonly int Id, MaterialIndex, X0, Y0, Z0, X1, Y1, Z1;
+        public readonly int OpticalGroup; // 0: independent part; positive: one material solid split into convex pieces
         public readonly ShapeIntervalKind Kind;
         public readonly bool Support, Passable;
         public readonly string Role;
         public readonly uint[] Cells;
         public readonly int[] TopPlane;
+        public readonly ShapePrism Prism;
         public readonly int[][] Polygon; // integral fine XY/UO Z vertices; a finite convex two-sided sheet
         public readonly bool IsSheet;
         public readonly bool HalfOpenEdges;
@@ -65,15 +67,19 @@ namespace Uohd.World
         internal readonly ShapePlane[] PolygonPlanes;
         internal readonly ShapeRect[] Rectangles;
         public ShapePart(int id, int material, int[] bounds, ShapeIntervalKind kind, bool support,
-            bool passable, string role, uint[] cells = null, int[] topPlane = null, int[][] polygon = null, int polygonScale = 1, bool halfOpenEdges = false)
+            bool passable, string role, uint[] cells = null, int[] topPlane = null, int[][] polygon = null, int polygonScale = 1, bool halfOpenEdges = false, ShapePrism prism = null, int opticalGroup = 0)
         {
             if (bounds == null || bounds.Length != 6) { throw new FormatException("Geometry bounds need six integers."); }
             Id = id; MaterialIndex = material;
             X0 = bounds[0]; Y0 = bounds[1]; Z0 = bounds[2]; X1 = bounds[3]; Y1 = bounds[4]; Z1 = bounds[5];
             Kind = kind; Support = support; Passable = passable; Role = role ?? "body";
+            Prism = prism;
+            if (opticalGroup < 0 || opticalGroup > 4095 || opticalGroup != 0 && prism == null)
+            { throw new FormatException("Optical unions require convex solids and a bounded group ID."); }
+            OpticalGroup = opticalGroup;
             Cells = cells == null ? null : (uint[])cells.Clone();
             TopPlane = topPlane == null ? null : (int[])topPlane.Clone();
-            if (Id < 1 || Id > 4095 || X0 < (polygon==null?-22:-88) || Y0 < (polygon==null?-22:-88) || X1 > (polygon==null?44:110) || Y1 > (polygon==null?44:110) || Z0 < -512 || Z1 > 512
+            if (Id < 1 || Id > 4095 || X0 < (polygon==null&&prism==null?-22:-88) || Y0 < (polygon==null&&prism==null?-22:-88) || X1 > (polygon==null&&prism==null?44:110) || Y1 > (polygon==null&&prism==null?44:110) || Z0 < -512 || Z1 > 512
                 || X0 > X1 || Y0 > Y1 || Z0 > Z1 || (X0 == X1 ? 1 : 0) + (Y0 == Y1 ? 1 : 0) + (Z0 == Z1 ? 1 : 0) > 1)
             { throw new FormatException("Invalid geometry bounds or part ID."); }
             if (Support && (X0 == X1 || Y0 == Y1)) { throw new FormatException("Vertical sheets cannot support bodies."); }
@@ -92,7 +98,14 @@ namespace Uohd.World
             { throw new FormatException("Polygon scale must be a power of two through 1024."); }
             if(halfOpenEdges&&polygon==null) { throw new FormatException("Half-open edges require a polygon sheet."); }
             HalfOpenEdges=halfOpenEdges;PolygonScale=polygonScale;
-            IsSheet = polygon != null || X0 == X1 || Y0 == Y1 || Z0 == Z1;
+            IsSheet = prism == null && (polygon != null || X0 == X1 || Y0 == Y1 || Z0 == Z1);
+            if (prism != null)
+            {
+                if (Cells != null || TopPlane != null || polygon != null || halfOpenEdges)
+                { throw new FormatException("A prism cannot also be a mask, legacy slope or sheet."); }
+                foreach (var v in prism.Vertices)
+                { if (v.X < X0*ShapeGeometry.Unit || v.X > X1*ShapeGeometry.Unit || v.Y < Y0*ShapeGeometry.Unit || v.Y > Y1*ShapeGeometry.Unit || v.Z < Z0*ShapeGeometry.Unit || v.Z > Z1*ShapeGeometry.Unit) { throw new FormatException("Prism outside part bounds."); } }
+            }
             if (polygon != null)
             {
                 if (Cells != null || TopPlane != null || Support || polygon.Length < 3 || polygon.Length > 8)
@@ -144,6 +157,7 @@ namespace Uohd.World
 
         internal int TopAt(int x, int y)
         {
+            if (Prism != null) { return Prism.TopAt(x,y); }
             if (TopPlane == null) { return Z1 * ShapeGeometry.Unit; }
             long n = (long)(TopPlane[1] - TopPlane[0]) * x + (long)(TopPlane[2] - TopPlane[0]) * y;
             return TopPlane[0] * ShapeGeometry.Unit + (int)ShapeGeometry.FloorDiv(n, 22);
@@ -152,7 +166,7 @@ namespace Uohd.World
         internal bool ContainsXY(int x, int y)
         {
             if (x < X0 * ShapeGeometry.Unit || x >= X1 * ShapeGeometry.Unit || y < Y0 * ShapeGeometry.Unit || y >= Y1 * ShapeGeometry.Unit) { return false; }
-            return Cells == null || (Cells[y / ShapeGeometry.Unit] & (1u << (x / ShapeGeometry.Unit))) != 0;
+            return Prism != null ? Prism.ContainsXY(x,y) : Cells == null || (Cells[y / ShapeGeometry.Unit] & (1u << (x / ShapeGeometry.Unit))) != 0;
         }
 
         private ShapeRect[] CompileRectangles()
@@ -189,7 +203,7 @@ namespace Uohd.World
 
     public sealed class ShapeGeometry
     {
-        public const int Version = 2, Unit = 1024, FractionUnit = 1048576;
+        public const int Version = 3, Unit = 1024, FractionUnit = 1048576;
         public const int MaxParts = 256, MaxMaterials = 16, MaxRectangles = 8192;
         // Bounded LOCAL endpoints keep all rational clipping products within Int64.
         public const int MaxQueryCoordinate = 4096 * Unit;
@@ -197,12 +211,16 @@ namespace Uohd.World
         public readonly ShapeMaterial[] Materials;
         public readonly ShapePart[] Parts;
         public readonly bool Detailed;
+        public readonly int RoofPitch; // -1: not an authored roof; 0: flat; otherwise tiled rise in UO Z
         private readonly ShapePart[] _columnOrder;
+        private readonly ShapePart[][] _opticalGroups;
 
         public ShapeGeometry(string source, string confidence, string basis, string ascent,
-            ShapeMaterial[] materials, ShapePart[] parts, bool detailed = true)
+            ShapeMaterial[] materials, ShapePart[] parts, bool detailed = true, int roofPitch = -1)
         {
             Source = source; Confidence = confidence; Basis = basis; Ascent = ascent ?? "none";
+            if (roofPitch < -1 || roofPitch > 32) { throw new FormatException("Invalid roof pitch."); }
+            RoofPitch = roofPitch;
             if (materials == null || materials.Length == 0 || materials.Length > MaxMaterials || parts == null || parts.Length > MaxParts)
             { throw new FormatException("Geometry complexity limit exceeded."); }
             Materials = (ShapeMaterial[])materials.Clone(); Parts = (ShapePart[])parts.Clone(); Detailed = detailed && confidence != "fallback";
@@ -218,6 +236,22 @@ namespace Uohd.World
                 rectangles += p.Rectangles.Length;
             }
             if (rectangles > MaxRectangles) { throw new FormatException("Compiled geometry rectangle limit exceeded."); }
+            var groups = new List<List<ShapePart>>();
+            var named = new Dictionary<int,List<ShapePart>>();
+            foreach (var p in Parts)
+            {
+                List<ShapePart> group;
+                if (p.OpticalGroup == 0 || !named.TryGetValue(p.OpticalGroup,out group))
+                {
+                    group = new List<ShapePart>(); groups.Add(group);
+                    if (p.OpticalGroup != 0) { named.Add(p.OpticalGroup,group); }
+                }
+                if (group.Count != 0 && group[0].MaterialIndex != p.MaterialIndex)
+                { throw new FormatException("An optical union must have one material."); }
+                group.Add(p);
+            }
+            _opticalGroups = new ShapePart[groups.Count][];
+            for (int i=0;i<groups.Count;i++) { _opticalGroups[i]=groups[i].ToArray(); }
             _columnOrder=(ShapePart[])Parts.Clone();
             Array.Sort(_columnOrder,(a,b)=>a.Z0!=b.Z0?a.Z0.CompareTo(b.Z0):a.Id.CompareTo(b.Id));
         }
@@ -258,6 +292,7 @@ namespace Uohd.World
         private static bool Intersect(ShapePart p, ShapeRect r, ShapePoint a, ShapePoint b,
             int halfX, int halfY, int height, out Time lo, out Time hi, out ShapePoint normal, out ShapePoint exit)
         {
+            if(p.Prism != null) { return IntersectPrism(p.Prism,a,b,halfX,halfY,height,out lo,out hi,out normal,out exit); }
             if(p.Polygon != null) { return IntersectPolygon(p,a,b,halfX,halfY,height,out lo,out hi,out normal,out exit); }
             lo = new Time(0,1); hi = new Time(1,1); normal = new ShapePoint(); exit = new ShapePoint();
             long dx = (long)b.X-a.X, dy=(long)b.Y-a.Y, dz=(long)b.Z-a.Z;
@@ -305,11 +340,46 @@ namespace Uohd.World
             return true;
         }
 
+        private static bool IntersectPrism(ShapePrism prism, ShapePoint a, ShapePoint b, int halfX, int halfY, int height,
+            out Time lo, out Time hi, out ShapePoint normal, out ShapePoint exit)
+        {
+            lo=new Time(0,1); hi=new Time(1,1); normal=new ShapePoint(); exit=new ShapePoint();
+            long dx=(long)b.X-a.X, dy=(long)b.Y-a.Y, dz=(long)b.Z-a.Z;
+            foreach (var face in prism.Planes)
+            {
+                long start=(long)face.X*a.X+(long)face.Y*a.Y+(long)face.Z*a.Z;
+                long delta=(long)face.X*dx+(long)face.Y*dy+(long)face.Z*dz;
+                long maximum=face.D+(long)Math.Abs(face.X)*halfX+(long)Math.Abs(face.Y)*halfY+(face.Z<0?-(long)face.Z*height:0);
+                if ((halfX!=0||halfY!=0||height!=0) && start==maximum && delta>=0) { return false; }
+                if (!Clip(start,delta,maximum,face.X,face.Y,face.Z,ref lo,ref hi,ref normal,ref exit)) { return false; }
+            }
+            return true;
+        }
+
+        private static int Advance(int start, int end, Time t)
+        {
+            long delta=(long)end-start;
+            if(delta==0) { return start; }
+            if(Math.Abs(t.N)<=long.MaxValue/Math.Abs(delta)) { return start+(int)FloorDiv(delta*t.N,t.D); }
+            // Extreme valid local queries against finely clipped prism edges can
+            // exceed Int64 at interpolation, although their final point is bounded.
+            return start+(int)decimal.Floor((decimal)delta*t.N/t.D);
+        }
         private static ShapePoint At(ShapePoint a, ShapePoint b, Time t)
-        { return new ShapePoint(a.X+(int)FloorDiv(((long)b.X-a.X)*t.N,t.D),a.Y+(int)FloorDiv(((long)b.Y-a.Y)*t.N,t.D),a.Z+(int)FloorDiv(((long)b.Z-a.Z)*t.N,t.D)); }
+        { return new ShapePoint(Advance(a.X,b.X,t),Advance(a.Y,b.Y,t),Advance(a.Z,b.Z,t)); }
 
         private static int Face(ShapePoint n)
         { return n.Z > 0 ? 5 : n.Z < 0 ? 4 : n.Y > 0 ? 3 : n.Y < 0 ? 2 : n.X > 0 ? 1 : 0; }
+
+        private static int Surface(ShapePart part, ShapePoint normal)
+        {
+            if (part.Prism != null)
+            {
+                for(int i=0;i<part.Prism.Planes.Length;i++)
+                { var p=part.Prism.Planes[i]; if(p.X==normal.X&&p.Y==normal.Y&&p.Z==normal.Z) { return 65536+part.Id*16+i; } }
+            }
+            return part.Id*8+Face(normal);
+        }
 
         public bool TrySurface(ShapePoint from, ShapePoint to, out ShapeRayHit hit)
         { return Trace(from,to,ShapeQuery.Receiver,out hit); }
@@ -339,7 +409,7 @@ namespace Uohd.World
                     if (found && lo.Compare(nearest)==0 && p.Id>=hit.PartId) { continue; }
                     found=true; nearest=lo;
                     hit=new ShapeRayHit { Position=At(from,to,lo),NormalX=normal.X,NormalY=normal.Y,NormalZ=normal.Z,
-                        PartId=p.Id,SurfaceId=p.Id*8+Face(normal),MaterialIndex=p.MaterialIndex,Fraction=(int)(lo.N*FractionUnit/lo.D) };
+                        PartId=p.Id,SurfaceId=Surface(p,normal),MaterialIndex=p.MaterialIndex,Fraction=(int)(lo.N*FractionUnit/lo.D) };
                 }
             }
             return found;
@@ -348,16 +418,16 @@ namespace Uohd.World
         public ShapeTransmission Transmission(ShapePoint from, ShapePoint to)
         {
             CheckPoint(from); CheckPoint(to); var result=new ShapeTransmission(255,255,255);
-            foreach (var p in Parts)
+            foreach (var group in _opticalGroups)
             {
-                var m=Materials[p.MaterialIndex]; if (m.Transmission.Clear) { continue; }
+                var m=Materials[group[0].MaterialIndex]; if (m.Transmission.Clear) { continue; }
                 // A masked part may compile to many rectangles. Merge touching intersection
                 // intervals before attenuation, while retaining disjoint material crossings.
                 bool previous=false;var cursor=new Time(0,1);
                 while(true)
                 {
                     bool found=false;var first=new Time(1,1);var end=new Time(0,1);
-                foreach (var r in p.Rectangles)
+                foreach (var p in group) foreach (var r in p.Rectangles)
                 {
                     Time lo,hi; ShapePoint enter,exit;
                     if (!Intersect(p,r,from,to,0,0,0,out lo,out hi,out enter,out exit) || hi.N==0 || lo.Compare(new Time(1,1))>=0) { continue; }
@@ -374,7 +444,7 @@ namespace Uohd.World
                     do
                     {
                         extended=false;
-                        foreach(var r in p.Rectangles)
+                        foreach(var p in group) foreach(var r in p.Rectangles)
                         {
                             Time lo,hi;ShapePoint enter,exit;
                             if(Intersect(p,r,from,to,0,0,0,out lo,out hi,out enter,out exit) && lo.Compare(end)<=0 && hi.Compare(end)>0)
@@ -384,7 +454,7 @@ namespace Uohd.World
                     result=result.Multiply(m.Transmission);
                     if(result.Dark) { return result; }
                     previous=true;cursor=end;
-                    if(p.Rectangles.Length==1) { break; }
+                    if(group.Length==1 && group[0].Rectangles.Length==1) { break; }
                 }
             }
             return result;
@@ -455,12 +525,12 @@ namespace Uohd.World
         public void AppendColumn(int cellX, int cellY, IList<ShapeColumnSpan> output)
         {
             if (output==null) { throw new ArgumentNullException("output"); }
-            if(cellX < -22 || cellX >= 44 || cellY < -22 || cellY >= 44) { return; }
+            if(cellX < -88 || cellX >= 110 || cellY < -88 || cellY >= 110) { return; }
             int x=cellX*Unit+Unit/2,y=cellY*Unit+Unit/2;
             foreach (var p in _columnOrder)
             {
                 if (p.Polygon!=null || p.Kind==ShapeIntervalKind.None || !p.ContainsXY(x,y)) { continue; }
-                output.Add(new ShapeColumnSpan { Bottom=p.Z0*Unit,Top=p.TopAt(x,y),PartId=p.Id,MaterialIndex=p.MaterialIndex,Kind=p.Kind,Passable=p.Passable,Support=p.Support });
+                output.Add(new ShapeColumnSpan { Bottom=p.Prism==null?p.Z0*Unit:p.Prism.BottomAt(x,y),Top=p.TopAt(x,y),PartId=p.Id,MaterialIndex=p.MaterialIndex,Kind=p.Kind,Passable=p.Passable,Support=p.Support });
             }
         }
 
@@ -483,14 +553,15 @@ namespace Uohd.World
                         if ((long)(x-cx)*(x-cx)+(long)(y-cy)*(y-cy)>(long)radius*radius) { continue; }
                         // Tangent to a vertical wall is allowed; penetration is not.
                         if (radius==0 && !other.ContainsXY(x,y)) { continue; }
-                        if (other.TopAt(cx,cy)>z && other.Z0*Unit<z+bodyHeight) { blocked=true; break; }
+                        if (other.TopAt(cx,cy)>z && (other.Prism==null?other.Z0*Unit:other.Prism.BottomAt(cx,cy))<z+bodyHeight) { blocked=true; break; }
                     }
                     if (blocked) { break; }
                 }
                 if (blocked) { continue; }
-                int nx=p.TopPlane==null?0:p.TopPlane[0]-p.TopPlane[1],ny=p.TopPlane==null?0:p.TopPlane[0]-p.TopPlane[2];
+                int nx=p.Prism!=null?-p.Prism.Upper[0]:p.TopPlane==null?0:p.TopPlane[0]-p.TopPlane[1],ny=p.Prism!=null?-p.Prism.Upper[1]:p.TopPlane==null?0:p.TopPlane[0]-p.TopPlane[2];
                 best=z;found=true;
-                hit=new ShapeRayHit { Position=new ShapePoint(x,y,z),NormalX=nx,NormalY=ny,NormalZ=22,PartId=p.Id,SurfaceId=p.Id*8+5,MaterialIndex=p.MaterialIndex };
+                int nz=p.Prism==null?22:p.Prism.Upper[2];
+                hit=new ShapeRayHit { Position=new ShapePoint(x,y,z),NormalX=nx,NormalY=ny,NormalZ=nz,PartId=p.Id,SurfaceId=Surface(p,new ShapePoint(nx,ny,nz)),MaterialIndex=p.MaterialIndex };
             }
             return found;
         }
