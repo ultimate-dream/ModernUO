@@ -35,6 +35,7 @@ namespace Uohd.Enclosures
         public Facing Facing;
         public Aperture[] Apertures = new Aperture[0];
         public uint[] Footprint; // 22 rows, independent of existing movement/light footprints
+        public Uohd.World.ShapeGeometry Geometry; // Only the explicit ShapeAdapter.GetDetailed path uses this.
     }
 
     public struct LandSurface

@@ -625,8 +625,38 @@ namespace Uohd.Physics
             return projectileTerrain == null ? terrain.GetStatics(x, y, buffer) : projectileTerrain.GetProjectileStatics(x, y, buffer);
         }
 
+        // Reviewed roofs use their finite sloped geometry. The body is an axis-aligned box for
+        // this query, matching the existing projectile radius/height collision envelope.
+        private static bool ProjectileRoofBlocked(Uohd.World.ShapeGeometry geometry, int tx, int ty, int baseZ,
+            long fromX, long fromY, long fromZ, long x, long y, long z, long radius)
+        {
+            const int unit = Uohd.World.ShapeGeometry.Unit;
+            var from = new Uohd.World.ShapePoint(
+                (int)FloorDiv((fromX - tx * One) * unit, FineUnit) + 11 * unit,
+                (int)FloorDiv((fromY - ty * One) * unit, FineUnit) + 11 * unit,
+                (int)FloorDiv(fromZ * 70 * unit, One * 9) - baseZ * unit);
+            var to = new Uohd.World.ShapePoint(
+                (int)FloorDiv((x - tx * One) * unit, FineUnit) + 11 * unit,
+                (int)FloorDiv((y - ty * One) * unit, FineUnit) + 11 * unit,
+                (int)FloorDiv(z * 70 * unit, One * 9) - baseZ * unit);
+            int half = (int)(radius * unit / FineUnit);
+            int height = (int)(radius * 2 * 70 * unit / (One * 9));
+            bool near = false;
+            foreach (var part in geometry.Parts)
+            {
+                if (!geometry.Materials[part.MaterialIndex].Collides) { continue; }
+                if (System.Math.Max(from.X, to.X) + half < part.X0 * unit || System.Math.Min(from.X, to.X) - half > part.X1 * unit
+                    || System.Math.Max(from.Y, to.Y) + half < part.Y0 * unit || System.Math.Min(from.Y, to.Y) - half > part.Y1 * unit
+                    || System.Math.Max(from.Z, to.Z) + height < part.Z0 * unit || System.Math.Min(from.Z, to.Z) > part.Z1 * unit) { continue; }
+                near = true; break;
+            }
+            Uohd.World.ShapeRayHit hit;
+            return near && geometry.SweepBox(from, to, half, half, height, out hit);
+        }
+
         // A fine-cell sweep prevents fast indoor shots from skipping thin shape footprints.
-        private static bool ProjectileBlocked(ISphereTerrain terrain, long x, long y, long z, long radius)
+        private static bool ProjectileBlocked(ISphereTerrain terrain, long fromX, long fromY, long fromZ,
+            long x, long y, long z, long radius)
         {
             if (_statics == null || _statics.Length < 256)
             {
@@ -649,15 +679,21 @@ namespace Uohd.Physics
                 return true;
             }
 
-            for (var tx = TileOf(x - radius); tx <= TileOf(x + radius); tx++)
+            int left = TileOf(x - radius), right = TileOf(x + radius);
+            int northTile = TileOf(y - radius), southTile = TileOf(y + radius);
+            // Roof eaves may extend beyond their owner tile. Neighbouring placements contribute
+            // only reviewed roof geometry; unknown neighbours do not close the current tile.
+            for (var tx = left - 1; tx <= right + 1; tx++)
             {
-                for (var ty = TileOf(y - radius); ty <= TileOf(y + radius); ty++)
+                for (var ty = northTile - 1; ty <= southTile + 1; ty++)
                 {
+                    bool ownTile = tx >= left && tx <= right && ty >= northTile && ty <= southTile;
                     int landZ;
                     bool impassable;
                     if (!terrain.GetLand(tx, ty, out landZ, out impassable))
                     {
-                        return true;
+                        if (ownTile) { return true; }
+                        continue;
                     }
 
                     var count = ProjectileStatics(terrain, tx, ty, _statics);
@@ -668,6 +704,14 @@ namespace Uohd.Physics
                         {
                             continue;
                         }
+
+                        var geometry = tile.Roof ? Uohd.World.Shapes.GetGeometry(tile.Graphic) : null;
+                        if (geometry != null && geometry.Detailed && geometry.Parts.Length > 0)
+                        {
+                            if (ProjectileRoofBlocked(geometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                            continue;
+                        }
+                        if (!ownTile) { continue; }
 
                         var bottom = ZToQ(tile.Z);
                         var top = ZToQ(tile.Z + System.Math.Max(1, tile.Bridge ? tile.Height / 2 : tile.Height));
@@ -708,7 +752,7 @@ namespace Uohd.Physics
                 var dx = s.VX / steps;
                 var dy = s.VY / steps;
                 var dz = s.VZ / steps;
-                if (ProjectileBlocked(terrain, s.X + dx, s.Y, s.Z, radius))
+                if (ProjectileBlocked(terrain, s.X, s.Y, s.Z, s.X + dx, s.Y, s.Z, radius))
                 {
                     s.VX = -s.VX * WallRestitution / One;
                     impact = true;
@@ -717,7 +761,7 @@ namespace Uohd.Physics
                 {
                     s.X += dx;
                 }
-                if (ProjectileBlocked(terrain, s.X, s.Y + dy, s.Z, radius))
+                if (ProjectileBlocked(terrain, s.X, s.Y, s.Z, s.X, s.Y + dy, s.Z, radius))
                 {
                     s.VY = -s.VY * WallRestitution / One;
                     impact = true;
@@ -726,7 +770,7 @@ namespace Uohd.Physics
                 {
                     s.Y += dy;
                 }
-                if (ProjectileBlocked(terrain, s.X, s.Y, s.Z + dz, radius))
+                if (ProjectileBlocked(terrain, s.X, s.Y, s.Z, s.X, s.Y, s.Z + dz, radius))
                 {
                     s.VZ = -s.VZ * GroundRestitution / One;
                     impact = true;

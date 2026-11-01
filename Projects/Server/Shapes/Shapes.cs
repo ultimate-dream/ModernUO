@@ -22,8 +22,8 @@
 // [x0, y0, x1, y1] of signed sub-positions, inclusive, or as a "circle" [x, y, r]: the disc of
 // radius r cells around sub-position (x, y), as a body's (a trunk, a lamp post, a barrel: narrow
 // or round things a body should slip around); several volumes for one purpose add up, and
-// an empty one ("cells": []) means the item doesn't count for that purpose at all. "z" [low, high]
-// (relative to the item's z) is optional; tiledata's height applies without it. In an override,
+// an empty one ("cells": []) means the item doesn't count for that purpose at all. These are
+// 2D masks; legacy volumes.z is not retained. Versioned geometry is read independently. In an override,
 // "drop": true removes the item's footprint for every purpose (it fills its tile again).
 //
 // A body is a disc of cells around its position (BodyRadius): it keeps that clearance from
@@ -37,7 +37,7 @@ using System.IO;
 
 namespace Uohd.World
 {
-    public static class Shapes
+    public static partial class Shapes
     {
         public const int Cells = 22;
 
@@ -138,10 +138,11 @@ namespace Uohd.World
             public uint[] Collide, Light, Sort;
             public Seat Seat;
             public Structure Structural;
+            public ShapeGeometry Geometry, CachedGeometry;
         }
 
-        // Structural metadata is independent of existing purpose footprints. Reading it must not
-        // change movement or the current lighting engine.
+        // Structural metadata is independent of movement's purpose footprints. Lighting uses
+        // emitter faces/apertures and recognizes overhead lintels from this same description.
         public sealed class Structure
         {
             public string Class, Facing;
@@ -337,6 +338,14 @@ namespace Uohd.World
                     }
                 }
                 entry.Structural = value;
+                entry.CachedGeometry = null;
+            }
+
+            object geometry;
+            if (record.TryGetValue("geometry", out geometry))
+            {
+                entry.Geometry = ReadGeometry(geometry);
+                entry.CachedGeometry = null;
             }
 
             object seat;

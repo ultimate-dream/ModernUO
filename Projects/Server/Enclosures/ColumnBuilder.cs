@@ -11,7 +11,7 @@ namespace Uohd.Enclosures
             bool uniform = !input.Land.HasValue || input.Land.Value.NorthWest == input.Land.Value.NorthEast && input.Land.Value.NorthWest == input.Land.Value.SouthEast && input.Land.Value.NorthWest == input.Land.Value.SouthWest;
             foreach (var p in input.Pieces)
             {
-                if (p.SubX != 0 || p.SubY != 0 || p.Shape != null && p.Shape.Apertures.Length != 0) { uniform = false; break; }
+                if (p.SubX != 0 || p.SubY != 0 || p.Shape != null && (p.Shape.Apertures.Length != 0 || p.Shape.Geometry != null)) { uniform = false; break; }
                 if (p.Shape != null && p.Shape.Footprint != null) { foreach (uint row in p.Shape.Footprint) { if (row != 0x3FFFFF) { uniform = false; break; } } }
             }
             if (uniform)
@@ -75,6 +75,28 @@ namespace Uohd.Enclosures
             if (s == null && !p.Surface && !p.Wall && !p.Roof && !p.Door) { return; }
             x -= p.SubX; y -= p.SubY;
             if (x < 0 || x >= N || y < 0 || y >= N || s != null && s.Footprint != null && (s.Footprint[y] & (1u << x)) == 0) { return; }
+            if(s!=null && s.Geometry!=null)
+            {
+                var spans=new List<Uohd.World.ShapeColumnSpan>();
+                s.Geometry.AppendColumn(x,y,spans);
+                foreach(var span in spans)
+                {
+                    IntervalKind k;
+                    switch(span.Kind)
+                    {
+                        case Uohd.World.ShapeIntervalKind.Solid:k=IntervalKind.Solid;break;
+                        case Uohd.World.ShapeIntervalKind.Opening:k=IntervalKind.Opening;break;
+                        case Uohd.World.ShapeIntervalKind.LowWall:k=IntervalKind.LowWall;break;
+                        case Uohd.World.ShapeIntervalKind.SeeThrough:k=IntervalKind.SeeThrough;break;
+                        default:continue;
+                    }
+                    const int unit=Uohd.World.ShapeGeometry.Unit;
+                    int lo=span.Bottom/unit;if(span.Bottom<0&&span.Bottom%unit!=0) { lo--; }
+                    int hi=span.Top/unit;if(span.Top>0&&span.Top%unit!=0) { hi++; }
+                    list.Add(new ColumnInterval(p.Z+lo,p.Z+hi,k,span.Passable));
+                }
+                return;
+            }
             int top = p.Top;
             if (top < p.Z) { throw new ArgumentException("Piece top is below its base."); }
             var kind = s != null && s.Class == PieceClass.LowWall ? IntervalKind.LowWall

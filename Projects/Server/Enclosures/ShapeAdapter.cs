@@ -5,6 +5,15 @@ namespace Uohd.Enclosures
 {
     public static class ShapeAdapter
     {
+        // Additive research/next-consumer path. The default bake and current consumers retain
+        // Get's existing structural geometry until their migration is explicitly validated.
+        public static StructuralShape GetDetailed(int graphic)
+        {
+            var shape=Get(graphic);
+            if(shape!=null) { shape.Geometry=Shapes.GetGeometry(graphic); }
+            return shape;
+        }
+
         public static StructuralShape Get(int graphic)
         {
             var source = Shapes.GetStructure(graphic);
