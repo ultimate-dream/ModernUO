@@ -32,32 +32,99 @@ namespace Uohd.Enclosures
         }
         public SpatialStamp Locate(EnclosureColumn geometry, int subX, int subY, int z)
         {
-            if (geometry == null) { return new SpatialStamp(); }
-            var region = geometry.At(subX + 11, subY + 11);
-            if (region == null) { return new SpatialStamp(); }
-            AirSpan local = null;
+            AirSpan local;
+            if (!Probe(geometry, subX, subY, z, out local)) { return new SpatialStamp(); }
+            return Stamp(geometry, local, z, Match(geometry.X * 22 + subX + 11, geometry.Y * 22 + subY + 11, z, local));
+        }
+        // The local air span containing z, if it is tall enough to report. Shared by every table at one point.
+        internal static bool Probe(EnclosureColumn geometry, int subX, int subY, int z, out AirSpan local)
+        {
+            local = null;
+            var region = geometry == null ? null : geometry.At(subX + 11, subY + 11);
+            if (region == null) { return false; }
             foreach (var a in region.Air) { if (z >= a.Floor && z < a.Cap) { local = a; break; } }
-            if (local == null || local.Cap - local.Floor < EnclosureConstants.CapClearance) { return new SpatialStamp(); }
-            int fx = geometry.X * 22 + subX + 11, fy = geometry.Y * 22 + subY + 11;
-            RoomRecord match = null;
-            foreach (var room in Rooms)
+            return local != null && local.Cap - local.Floor >= EnclosureConstants.CapClearance;
+        }
+        internal RoomRecord Match(int fx, int fy, int z, AirSpan local)
+        {
+            var index = _index;
+            if (index == null || !ReferenceEquals(index.Rooms, Rooms)) { _index = index = BuildIndex(Rooms); }
+            int tx = Floor22(fx) - index.X, ty = Floor22(fy) - index.Y;
+            if (tx < 0 || ty < 0 || tx >= index.W || ty >= index.H) { return null; }
+            int cell = ty * index.W + tx;
+            RoomRecord match = null; int matchedRoom = -1;
+            // Entries are in room order, then box order, as a scan of Rooms would visit them.
+            for (int i = index.Start[cell], end = index.Start[cell + 1]; i < end; i++)
             {
-                foreach (var b in room.Boxes)
+                int r = index.Room[i]; if (r == matchedRoom) { continue; }
+                var b = index.Box[i];
+                // Local geometry masks solids and rejects roofless air in a coarse boundary box.
+                if (b.Contains(fx, fy, z) && local.Floor == b.Floor && local.Cap == b.Cap)
                 {
-                    // Local geometry masks solids and rejects roofless air in a coarse boundary box.
-                    if (b.Contains(fx, fy, z) && local.Floor == b.Floor && local.Cap == b.Cap)
-                    {
-                        if (match != null && (match.Volume != room.Volume || match.Wing != room.Wing)) { throw new InvalidOperationException("Ambiguous room topology."); }
-                        match = room; break;
-                    }
+                    var room = index.Rooms[r];
+                    if (match != null && (match.Volume != room.Volume || match.Wing != room.Wing)) { throw new InvalidOperationException("Ambiguous room topology."); }
+                    match = room; matchedRoom = r;
                 }
             }
+            return match;
+        }
+        internal SpatialStamp Stamp(EnclosureColumn geometry, AirSpan local, int z, RoomRecord match)
+        {
             bool onRoof = false;
             foreach (var roof in geometry.Roofs) { if (roof.Top == local.Floor && z >= roof.Top) { onRoof = true; } }
             return new SpatialStamp { Known = match != null ? !match.Boundary : local.Cap == EnclosureConstants.Sky && local.Floor != EnclosureConstants.Below,
                 Floor = local.Floor, Cap = onRoof ? EnclosureConstants.Sky : local.Cap, OnRoofTop = onRoof,
                 VolumeId = match == null ? 0 : VolumeBuilder.Identity(Map, X, Y, match.Volume, 2),
                 WingId = match == null ? 0 : VolumeBuilder.Identity(Map, X, Y, match.Wing, 3), Type = match == null ? VolumeType.Outdoor : match.Type };
+        }
+        // Lazy tile index over the boxes, so a lookup tests only the boxes overlapping its tile
+        // instead of every box of a table (the largest town tables hold thousands).
+        // Published as one object, so a concurrent reader sees either no index or a complete one.
+        private sealed class TileIndex
+        {
+            public RoomRecord[] Rooms;
+            public int X, Y, W, H;
+            public int[] Start, Room;
+            public RoomBox[] Box;
+        }
+        private TileIndex _index;
+        private static int Floor22(int v) { return v >= 0 ? v / 22 : (v + 1) / 22 - 1; }
+        private static TileIndex BuildIndex(RoomRecord[] rooms)
+        {
+            int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
+            foreach (var room in rooms)
+            {
+                foreach (var b in room.Boxes)
+                {
+                    if (b.X1 <= b.X0 || b.Y1 <= b.Y0) { continue; }
+                    x0 = Math.Min(x0, Floor22(b.X0)); y0 = Math.Min(y0, Floor22(b.Y0)); x1 = Math.Max(x1, Floor22(b.X1 - 1)); y1 = Math.Max(y1, Floor22(b.Y1 - 1));
+                }
+            }
+            if (x0 > x1) { x0 = y0 = 0; x1 = y1 = -1; }
+            int w = x1 - x0 + 1, h = y1 - y0 + 1; var start = new int[w * h + 1]; var index = new TileIndex { Rooms = rooms, X = x0, Y = y0, W = w, H = h, Start = start };
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var fill = pass == 0 ? null : (int[])start.Clone();
+                int[] entryRoom = pass == 0 ? null : new int[start[w * h]]; RoomBox[] entryBox = pass == 0 ? null : new RoomBox[start[w * h]];
+                for (int r = 0; r < rooms.Length; r++)
+                {
+                    foreach (var b in rooms[r].Boxes)
+                    {
+                        if (b.X1 <= b.X0 || b.Y1 <= b.Y0) { continue; }
+                        for (int ty = Floor22(b.Y0); ty <= Floor22(b.Y1 - 1); ty++)
+                        {
+                            for (int tx = Floor22(b.X0); tx <= Floor22(b.X1 - 1); tx++)
+                            {
+                                int cell = (ty - y0) * w + tx - x0;
+                                if (pass == 0) { start[cell + 1]++; } else { int at = fill[cell]++; entryRoom[at] = r; entryBox[at] = b; }
+                            }
+                        }
+                    }
+                }
+                if (pass == 0) { for (int i = 0; i < w * h; i++) { start[i + 1] += start[i]; } }
+                else { index.Room = entryRoom; index.Box = entryBox; }
+            }
+            return index;
         }
     }
     public static class RoomTopology
@@ -88,10 +155,11 @@ namespace Uohd.Enclosures
                         foreach (var otherRegion in c.Regions)
                         {
                             foreach (var other in otherRegion.Air)
-                            { if (other.Cap == a.Cap && other.Floor == a.Floor && other.VolumeId != a.VolumeId) { ambiguous = true; break; } }
+                            { if (other.Cap == a.Cap && other.Floor == a.Floor && (other.VolumeId != a.VolumeId || other.WingId != a.WingId)) { ambiguous = true; break; } }
                             if (ambiguous) { break; }
                         }
-                        // Solids are reconstructed locally. Only multiple air owners require fine XY bounds.
+                        // Solids are reconstructed locally. Only multiple air owners (rooms, or wings of a cut
+                        // mega-canopy) at the same heights in one tile require fine XY bounds.
                         g.Boxes.Add(new RoomBox { X0 = c.X * 22 + (ambiguous ? r.X0 : 0), Y0 = c.Y * 22 + (ambiguous ? r.Y0 : 0),
                             X1 = c.X * 22 + (ambiguous ? r.X1 : 22), Y1 = c.Y * 22 + (ambiguous ? r.Y1 : 22), Floor = a.Floor, Cap = a.Cap });
                     }
