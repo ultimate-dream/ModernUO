@@ -84,7 +84,7 @@ namespace Uohd.World
             if (o==null || GeometryInt(o,"version")<1 || GeometryInt(o,"version")>ShapeGeometry.Version) { throw new FormatException("Unsupported shape geometry version."); }
             string source=GeometryString(o,"source"), confidence=GeometryString(o,"confidence"), basis=GeometryString(o,"basis"), ascent=GeometryString(o,"ascent","none");
             if (string.IsNullOrEmpty(source) || confidence!="measured" && confidence!="reviewed" && confidence!="inferred" && confidence!="fallback") { throw new FormatException("Geometry needs provenance and confidence."); }
-            if (ascent!="none" && ascent!="north" && ascent!="east" && ascent!="south" && ascent!="west") { throw new FormatException("Invalid stair ascent."); }
+            if (ascent!="none" && ascent!="north" && ascent!="east" && ascent!="south" && ascent!="west" && ascent!="northwest" && ascent!="northeast" && ascent!="southwest" && ascent!="southeast") { throw new FormatException("Invalid stair ascent."); }
             var materials=new List<ShapeMaterial>();
             foreach(object item in GeometryList(o,"materials",ShapeGeometry.MaxMaterials))
             {
@@ -132,7 +132,15 @@ namespace Uohd.World
             { throw new FormatException("Polygon sheets and backlight need geometry version 2."); }
             int roofPitch=o.TryGetValue("roofPitch",out var pitch)&&pitch!=null?GeometryInt(pitch):-1;
             if(roofPitch!=-1&&GeometryInt(o,"version")<3) { throw new FormatException("Roof assembly metadata needs geometry version 3."); }
-            return new ShapeGeometry(source,confidence,basis,ascent,materials.ToArray(),parts.ToArray(),true,roofPitch);
+            ShapeArtCalibration calibration=null;object artValue;
+            if(o.TryGetValue("artCalibration",out artValue)&&artValue!=null)
+            {
+                if(GeometryInt(o,"version")<4) { throw new FormatException("Art calibration needs geometry version 4."); }
+                var art=artValue as Dictionary<string,object>;
+                if(art==null) { throw new FormatException("Invalid art calibration."); }
+                calibration=new ShapeArtCalibration(GeometryInts(art,"source",6),GeometryInts(art,"target",6));
+            }
+            return new ShapeGeometry(source,confidence,basis,ascent,materials.ToArray(),parts.ToArray(),true,roofPitch,calibration);
         }
 
         /// <summary>Explicit compatibility compiler, also used by the offline generator.</summary>

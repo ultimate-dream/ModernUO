@@ -156,6 +156,7 @@ namespace Uohd.Physics
         [System.ThreadStatic] private static RoofPlacement[] _roofPieces;
         [System.ThreadStatic] private static RoofPlacement[] _roofWalls;
         [System.ThreadStatic] private static Uohd.World.RoofJointCache _roofJoints;
+        [System.ThreadStatic] private static Uohd.World.WallCourseJointCache _courseJoints;
 
         private static void AddRoofPiece(ref RoofPlacement[] buffer, ref int count, RoofPlacement piece)
         {
@@ -719,7 +720,10 @@ namespace Uohd.Physics
                     for (var i = 0; i < count; i++)
                     {
                         var tile = _statics[i];
-                        if (!(tile.Impassable || tile.Surface || tile.Roof))
+                        var structure = Uohd.World.Shapes.GetStructure(tile.Graphic);
+                        var doorGeometry = structure != null && structure.Class == "door" ? Uohd.World.Shapes.GetGeometry(tile.Graphic) : null;
+                        bool measuredDoor = doorGeometry != null && doorGeometry.Detailed && doorGeometry.Parts.Length > 0;
+                        if (!(tile.Impassable || tile.Surface || tile.Roof || measuredDoor))
                         {
                             continue;
                         }
@@ -732,11 +736,22 @@ namespace Uohd.Physics
                                 AddRoofPiece(ref _roofPieces, ref roofs, new RoofPlacement { Geometry = geometry, X = tx, Y = ty, Z = tile.Z });
                             continue;
                         }
+                        // Measured door leaves use the same finite body and actual
+                        // upper-cap joints as optical rays, including shifted opens.
+                        // Unsupported doors retain the original point-footprint path.
+                        if (measuredDoor)
+                        {
+                            if (ProjectileRoofBlocked(doorGeometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                            AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, Geometry = doorGeometry, X = tx, Y = ty, Z = tile.Z });
+                            continue;
+                        }
+                        if (structure != null && (structure.Class == "wall" || structure.Class == "opening" || structure.Class == "lowWall"))
+                        {
+                            var wallGeometry = Uohd.World.Shapes.GetGeometry(tile.Graphic);
+                            if (ownTile || wallGeometry != null && wallGeometry.Detailed)
+                                AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, Geometry = wallGeometry, X = tx, Y = ty, Z = tile.Z });
+                        }
                         if (!ownTile) { continue; }
-
-                        var structure = Uohd.World.Shapes.GetStructure(tile.Graphic);
-                        if (structure != null && (structure.Class == "wall" || structure.Class == "opening"))
-                            AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, X = tx, Y = ty, Z = tile.Z });
 
                         var bottom = ZToQ(tile.Z);
                         var top = ZToQ(tile.Z + System.Math.Max(1, tile.Bridge ? tile.Height / 2 : tile.Height));
@@ -763,8 +778,23 @@ namespace Uohd.Physics
                 {
                     var wall = _roofWalls[wi]; var roof = _roofPieces[ri];
                     var offset = new Uohd.World.ShapePoint((roof.X-wall.X)*22*unit, (roof.Y-wall.Y)*22*unit, (roof.Z-wall.Z)*unit);
-                    var joint = _roofJoints.Get(wall.Wall, roof.Geometry, offset);
+                    var joint = _roofJoints.Get(wall.Wall, wall.Geometry, roof.Geometry, offset);
                     if (joint != null && ProjectileRoofBlocked(joint, wall.X, wall.Y, wall.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                }
+            }
+            // Measured stacked courses share the same finite attachment volumes
+            // as light rays. Unreviewed walls keep their original point footprint.
+            if (walls > 1)
+            {
+                if (_courseJoints == null) { _courseJoints = new Uohd.World.WallCourseJointCache(); }
+                const int unit = Uohd.World.ShapeGeometry.Unit;
+                for (int li = 0; li < walls; li++) for (int ui = 0; ui < walls; ui++)
+                {
+                    if (li == ui) { continue; }
+                    var lower = _roofWalls[li]; var upper = _roofWalls[ui];
+                    var offset = new Uohd.World.ShapePoint((upper.X-lower.X)*22*unit, (upper.Y-lower.Y)*22*unit, (upper.Z-lower.Z)*unit);
+                    var joint = _courseJoints.Get(lower.Wall, lower.Geometry, upper.Wall, upper.Geometry, offset);
+                    if (joint != null && ProjectileRoofBlocked(joint, lower.X, lower.Y, lower.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
                 }
             }
             return false;

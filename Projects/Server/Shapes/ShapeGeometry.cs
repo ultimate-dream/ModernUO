@@ -5,6 +5,45 @@ using System.Collections.Generic;
 
 namespace Uohd.World
 {
+    // Optional receiver-art calibration. Both boxes are fixed-point local XYZ;
+    // this maps legacy art ray coordinates into one coherent physical model.
+    public sealed class ShapeArtCalibration
+    {
+        private readonly int[] Source, Target;
+        public ShapePoint ArtProxyMin { get { return new ShapePoint(Source[0],Source[1],Source[2]); } }
+        public ShapePoint ArtProxyMax { get { return new ShapePoint(Source[3],Source[4],Source[5]); } }
+        public ShapePoint ModelMin { get { return new ShapePoint(Target[0],Target[1],Target[2]); } }
+        public ShapePoint ModelMax { get { return new ShapePoint(Target[3],Target[4],Target[5]); } }
+        public ShapeArtCalibration(int[] source,int[] target)
+        {
+            if(source==null||target==null||source.Length!=6||target.Length!=6) { throw new FormatException("Art calibration needs two six-coordinate boxes."); }
+            Source=(int[])source.Clone();Target=(int[])target.Clone();
+            for(int i=0;i<3;i++)
+            {
+                int bound=(i==2?512:110)*ShapeGeometry.Unit;
+                if(Source[i]<-bound||Source[i+3]>bound||Target[i]<-bound||Target[i+3]>bound||Source[i]>=Source[i+3]||Target[i]>=Target[i+3])
+                { throw new FormatException("Invalid art calibration bounds."); }
+                long a=Source[i+3]-Source[i],b=Target[i+3]-Target[i];
+                if(a>4*b||b>4*a) { throw new FormatException("Art calibration scale must stay between one quarter and four."); }
+            }
+        }
+        public bool TryToModel(ShapePoint proxy,out ShapePoint physical)
+        { return Transform(proxy,Source,Target,out physical); }
+        public bool TryToArtProxy(ShapePoint physical,out ShapePoint proxy)
+        { return Transform(physical,Target,Source,out proxy); }
+        private static bool Transform(ShapePoint p,int[] source,int[] target,out ShapePoint result)
+        {
+            result=new ShapePoint();
+            long x=Map(p.X,0,source,target),y=Map(p.Y,1,source,target),z=Map(p.Z,2,source,target);
+            if(x<int.MinValue||x>int.MaxValue||y<int.MinValue||y>int.MaxValue||z<int.MinValue||z>int.MaxValue) { return false; }
+            result=new ShapePoint((int)x,(int)y,(int)z);return true;
+        }
+        private static long Map(int p,int axis,int[] source,int[] target)
+        { return target[axis]+ShapeGeometry.FloorDiv(((long)p-source[axis])*(target[axis+3]-target[axis]),source[axis+3]-source[axis]); }
+        internal double Inverse(int p,int axis)
+        { return Source[axis]+(p-(double)Target[axis])*(Source[axis+3]-Source[axis])/(Target[axis+3]-Target[axis]); }
+    }
+
     public enum ShapeQuery { Collision, Receiver, Optical }
     public enum ShapeIntervalKind { None, Solid, Opening, LowWall, SeeThrough }
 
@@ -203,11 +242,16 @@ namespace Uohd.World
 
     public sealed class ShapeGeometry
     {
-        public const int Version = 3, Unit = 1024, FractionUnit = 1048576;
+        public const int Version = 4, Unit = 1024, FractionUnit = 1048576;
         public const int MaxParts = 256, MaxMaterials = 16, MaxRectangles = 8192;
         // Bounded LOCAL endpoints keep all rational clipping products within Int64.
         public const int MaxQueryCoordinate = 4096 * Unit;
         public readonly string Source, Confidence, Basis, Ascent;
+        public ShapeArtCalibration ArtCalibration { get; private set; }
+        private ShapePoint _physicalMin, _physicalMax;
+        public ShapePoint ArtProxyMin { get { return HasArtCalibration?ArtCalibration.ArtProxyMin:_physicalMin; } }
+        public ShapePoint ArtProxyMax { get { return HasArtCalibration?ArtCalibration.ArtProxyMax:_physicalMax; } }
+        public bool HasArtCalibration { get { return ArtCalibration != null; } }
         public readonly ShapeMaterial[] Materials;
         public readonly ShapePart[] Parts;
         public readonly bool Detailed;
@@ -216,14 +260,15 @@ namespace Uohd.World
         private readonly ShapePart[][] _opticalGroups;
 
         public ShapeGeometry(string source, string confidence, string basis, string ascent,
-            ShapeMaterial[] materials, ShapePart[] parts, bool detailed = true, int roofPitch = -1)
+            ShapeMaterial[] materials, ShapePart[] parts, bool detailed = true, int roofPitch = -1, ShapeArtCalibration artCalibration = null)
         {
-            Source = source; Confidence = confidence; Basis = basis; Ascent = ascent ?? "none";
+            Source = source; Confidence = confidence; Basis = basis; Ascent = ascent ?? "none"; ArtCalibration = artCalibration;
             if (roofPitch < -1 || roofPitch > 32) { throw new FormatException("Invalid roof pitch."); }
             RoofPitch = roofPitch;
             if (materials == null || materials.Length == 0 || materials.Length > MaxMaterials || parts == null || parts.Length > MaxParts)
             { throw new FormatException("Geometry complexity limit exceeded."); }
             Materials = (ShapeMaterial[])materials.Clone(); Parts = (ShapePart[])parts.Clone(); Detailed = detailed && confidence != "fallback";
+            _physicalMin=new ShapePoint(int.MaxValue,int.MaxValue,int.MaxValue);_physicalMax=new ShapePoint(int.MinValue,int.MinValue,int.MinValue);
             var ids = new HashSet<int>(); int rectangles = 0;
             foreach (var m in Materials)
             {
@@ -234,7 +279,10 @@ namespace Uohd.World
             {
                 if (p == null || !ids.Add(p.Id) || p.MaterialIndex < 0 || p.MaterialIndex >= Materials.Length) { throw new FormatException("Invalid geometry part/material reference."); }
                 rectangles += p.Rectangles.Length;
+                _physicalMin.X=Math.Min(_physicalMin.X,p.X0*Unit);_physicalMin.Y=Math.Min(_physicalMin.Y,p.Y0*Unit);_physicalMin.Z=Math.Min(_physicalMin.Z,p.Z0*Unit);
+                _physicalMax.X=Math.Max(_physicalMax.X,p.X1*Unit);_physicalMax.Y=Math.Max(_physicalMax.Y,p.Y1*Unit);_physicalMax.Z=Math.Max(_physicalMax.Z,p.Z1*Unit);
             }
+            if(Parts.Length==0) { _physicalMin=new ShapePoint();_physicalMax=new ShapePoint(); }
             if (rectangles > MaxRectangles) { throw new FormatException("Compiled geometry rectangle limit exceeded."); }
             var groups = new List<List<ShapePart>>();
             var named = new Dictionary<int,List<ShapePart>>();
@@ -510,10 +558,57 @@ namespace Uohd.World
         {
             hit=new ShapeRayHit();
             if (artWidth<=0 || artHeight<=0 || artWidth>4096 || artHeight>4096 || pixelX<0 || pixelX>=artWidth || pixelY<0 || pixelY>=artHeight) { return false; }
+            if(HasArtCalibration)
+            {
+                ShapePoint from,to;
+                return TryArtRay(artWidth,artHeight,pixelX+.5,pixelY+.5,out from,out to)&&TrySurface(from,to,out hit);
+            }
             int screenX=(pixelX*2+1-artWidth)*Unit/2;
             int x=11*Unit+screenX/2, y=11*Unit-screenX/2, z=((artHeight-22)*2-pixelY*2-1)*Unit/8;
             const int extent=1024*Unit;
             return TrySurface(new ShapePoint(x+2*extent,y+2*extent,z+extent),new ShapePoint(x-2*extent,y-2*extent,z-extent),out hit);
+        }
+
+        // Pixel-edge coordinates: pixel(x,y) centre is(x+.5,y+.5). Rays are
+        // finite physical local XYZ; they do not establish alpha or occupancy.
+        public bool TryArtRay(int width,int height,double pixelX,double pixelY,out ShapePoint from,out ShapePoint to)
+        {
+            from=new ShapePoint();to=new ShapePoint();
+            if(width<=0||height<=0||width>4096||height>4096||double.IsNaN(pixelX)||double.IsNaN(pixelY)||double.IsInfinity(pixelX)||double.IsInfinity(pixelY)||pixelX<0||pixelY<0||pixelX>=width||pixelY>=height) { return false; }
+            int sx=(int)Math.Floor((pixelX-width/2.0)*Unit);
+            int x=11*Unit+(int)FloorDiv(sx,2),y=11*Unit-(int)FloorDiv(sx,2),z=(int)Math.Floor((height-22-pixelY)*Unit/4);
+            const int extent=1024*Unit;
+            from=new ShapePoint(x+2*extent,y+2*extent,z+extent);to=new ShapePoint(x-2*extent,y-2*extent,z-extent);
+            if(!HasArtCalibration) { return true; }
+            ShapePoint modelFrom,modelTo;
+            if(!ArtCalibration.TryToModel(from,out modelFrom)||!ArtCalibration.TryToModel(to,out modelTo)) { from=new ShapePoint();to=new ShapePoint();return false; }
+            from=modelFrom;to=modelTo;
+            // Preserve the exact same transformed segment as the public proxy
+            // view path whenever it already fits the bounded query contract.
+            if(from.X>=-MaxQueryCoordinate&&from.X<=MaxQueryCoordinate&&from.Y>=-MaxQueryCoordinate&&from.Y<=MaxQueryCoordinate&&from.Z>=-MaxQueryCoordinate&&from.Z<=MaxQueryCoordinate
+                &&to.X>=-MaxQueryCoordinate&&to.X<=MaxQueryCoordinate&&to.Y>=-MaxQueryCoordinate&&to.Y<=MaxQueryCoordinate&&to.Z>=-MaxQueryCoordinate&&to.Z<=MaxQueryCoordinate) { return true; }
+            // Affine scales can put synthetic camera endpoints outside the bounded
+            // public query range. Clip once to a cube enclosing every legal part.
+            var lo=new Time(0,1);var hi=new Time(1,1);var enter=new ShapePoint();var exit=new ShapePoint();
+            long dx=(long)to.X-from.X,dy=(long)to.Y-from.Y,dz=(long)to.Z-from.Z;
+            if(!Clip(-from.X,-dx,extent,-1,0,0,ref lo,ref hi,ref enter,ref exit)||!Clip(from.X,dx,extent,1,0,0,ref lo,ref hi,ref enter,ref exit)
+                ||!Clip(-from.Y,-dy,extent,0,-1,0,ref lo,ref hi,ref enter,ref exit)||!Clip(from.Y,dy,extent,0,1,0,ref lo,ref hi,ref enter,ref exit)
+                ||!Clip(-from.Z,-dz,extent,0,0,-1,ref lo,ref hi,ref enter,ref exit)||!Clip(from.Z,dz,extent,0,0,1,ref lo,ref hi,ref enter,ref exit))
+            { from=new ShapePoint();to=new ShapePoint();return false; }
+            var a=from;var b=to;from=At(a,b,lo);to=At(a,b,hi);return true;
+        }
+
+        // Inverse calibration then original isometric projection. Coordinates are
+        // pixel edges; floor selects an alpha cell. No occupancy/alpha assertion.
+        public bool TryProjectArtPoint(int width,int height,ShapePoint local,out double pixelX,out double pixelY)
+        {
+            pixelX=0;pixelY=0;
+            if(width<=0||height<=0||width>4096||height>4096) { return false; }
+            double x=local.X,y=local.Y,z=local.Z;
+            if(HasArtCalibration) { x=ArtCalibration.Inverse(local.X,0);y=ArtCalibration.Inverse(local.Y,1);z=ArtCalibration.Inverse(local.Z,2); }
+            double px=width/2.0+(x-y)/Unit,py=height-44+(x+y-4*z)/Unit;
+            if(px<0||py<0||px>=width||py>=height) { return false; }
+            pixelX=px;pixelY=py;return true;
         }
 
         public bool SweepBox(ShapePoint from, ShapePoint to, int halfWidth, int halfDepth, int height, out ShapeRayHit hit)
