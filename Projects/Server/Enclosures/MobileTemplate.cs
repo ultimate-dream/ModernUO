@@ -10,7 +10,7 @@ namespace Uohd.Enclosures
         public RoomTable Topology;
         public static RoomTable Bake(uint owner, uint definition, IList<ColumnInput> local)
         {
-            var columns = new List<EnclosureColumn>(); foreach (var c in local) { columns.Add(ColumnBuilder.Build(c)); }
+            var columns = ColumnBuilder.BuildRegion(local);
             VolumeBuilder.Calculate(unchecked((int)owner), columns, new EdgeBarrier[0]);
             return RoomTopology.Build(unchecked((int)owner), 0, 0, definition, true, columns);
         }

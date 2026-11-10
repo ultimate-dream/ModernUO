@@ -10,6 +10,29 @@ namespace Uohd.World
     public static partial class Shapes
     {
         private static int _roofTileReach = -1;
+        private static int _geometryTileReach = -1;
+        public static int GeometryTileReach
+        {
+            get
+            {
+                if(_geometryTileReach>=0) { return _geometryTileReach; }
+                int reach=1; // A fine-positioned instance can cross its owner edge.
+                foreach(var pair in _entries)
+                {
+                    var structure=pair.Value.Structural;
+                    if(structure==null||structure.Class=="none"||structure.Class=="light") { continue; }
+                    var geometry=GetGeometry(pair.Key);if(geometry==null) { continue; }
+                    foreach(var part in geometry.Parts)
+                    {
+                        if(part.Kind==ShapeIntervalKind.None) { continue; }
+                        int outside=Math.Max(Math.Max(-part.X0,-part.Y0),Math.Max(part.X1-22,part.Y1-22));
+                        outside+=11; // maximum fine-position displacement of an instance
+                        reach=Math.Max(reach,(outside+21)/22);
+                    }
+                }
+                return _geometryTileReach=reach;
+            }
+        }
         /// <summary>Owner tiles to search for finite roof overhangs. Cached per loaded table.</summary>
         public static int RoofTileReach
         {

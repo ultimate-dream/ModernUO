@@ -62,10 +62,31 @@ namespace Uohd.Enclosures
             int fx = geometry.X * 22 + subX + 11, fy = geometry.Y * 22 + subY + 11;
             RoomTable selected = null;
             foreach (var t in _dynamic.Values) { if (t.Map == map && t.Covers(geometry.X, geometry.Y) && (selected == null || t.Revision > selected.Revision)) { selected = t; } }
-            if (selected != null) { return selected.Stamp(geometry, local, z, selected.Match(fx, fy, z, local)); }
-            foreach (var t in StaticAt(map, geometry.X, geometry.Y)) { var match = t.Match(fx, fy, z, local); if (match != null) { return t.Stamp(geometry, local, z, match); } }
+            if (selected != null) { return WithRoofDeck(selected.Stamp(geometry, local, z, selected.Match(fx, fy, z, local))); }
+            foreach (var t in StaticAt(map, geometry.X, geometry.Y)) { var match = t.Match(fx, fy, z, local); if (match != null) { return WithRoofDeck(t.Stamp(geometry, local, z, match)); } }
             // Outdoor classification still requires locally reconstructed land/air, not an absent archive entry.
-            return Outdoors.Stamp(geometry, local, z, null);
+            return WithRoofDeck(Outdoors.Stamp(geometry, local, z, null));
+
+            SpatialStamp WithRoofDeck(SpatialStamp stamp)
+            {
+                if (!stamp.Known || stamp.OnRoofTop || stamp.Type != VolumeType.Outdoor || local.Cap != EnclosureConstants.Sky) { return stamp; }
+                var region = geometry.At(subX + 11, subY + 11);
+                foreach (var slab in geometry.Slabs)
+                {
+                    if (slab.Top != local.Floor || z < slab.Top) { continue; }
+                    foreach (var below in region.Air)
+                    {
+                        if (below.Cap != slab.Z || below.Floor >= below.Cap) { continue; }
+                        // A floor can be the roof of the occupied storey underneath.
+                        // Open-sided air under a stoop or bridge does not establish a roof deck.
+                        var owner = Locate(map, geometry, subX, subY, below.Floor);
+                        if (owner.Known && owner.VolumeId != 0 &&
+                            (owner.Type == VolumeType.EnclosedRoom || owner.Type == VolumeType.AtriumOrMezzanine))
+                        { stamp.OnRoofTop = true; return stamp; }
+                    }
+                }
+                return stamp;
+            }
         }
         public void Retain(int map, int x0, int y0, int x1, int y1)
         {

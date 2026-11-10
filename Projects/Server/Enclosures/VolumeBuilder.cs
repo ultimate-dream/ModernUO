@@ -12,7 +12,8 @@ namespace Uohd.Enclosures
             public AirSpan Span;
             public readonly List<int> Links = new List<int>();
             public readonly List<int> AirLinks = new List<int>();
-            public bool OpenSide, Exterior;
+            public readonly List<int> AccessFrom = new List<int>();
+            public bool OpenSide, Exterior, ReachesExterior;
         }
         private static long Key(int x, int y) { return ((long)x << 32) | (uint)y; }
 
@@ -64,13 +65,28 @@ namespace Uohd.Enclosures
                 foreach (int j in n.Links)
                 { var b=nodes[j]; if (!b.Exterior&&b.Span.Cap==EnclosureConstants.Sky&&Math.Abs((long)b.Span.Floor-n.Span.Floor)<EnclosureConstants.RoomClearance) { b.Exterior=true; queue.Enqueue(j); } }
             }
-            foreach (var n in nodes)
+            for(int i=0;i<nodes.Count;i++)
             {
+                var n=nodes[i];
                 if (n.Span.Cap==EnclosureConstants.Sky) { continue; }
                 foreach (int j in n.Links)
                 {
                     var b=nodes[j]; int lo=Math.Max(n.Span.Floor,b.Span.Floor),hi=Math.Min(n.Span.Cap,b.Span.Cap);
-                    if (b.Exterior&&!OpeningAt(n.Region,lo,hi)&&!OpeningAt(b.Region,lo,hi)) { n.OpenSide=true; break; }
+                    if (b.Exterior&&CanStep(n.Span,b.Span)&&!OpeningAt(n.Region,lo,hi)&&!OpeningAt(b.Region,lo,hi))
+                    { n.OpenSide=true;n.ReachesExterior=true;queue.Enqueue(i);break; }
+                }
+            }
+            // Exterior access is directed: walking down from a porch is possible,
+            // but an overlapping air band above a high wall is not a step up.
+            // Capped ownership links remain unchanged for galleries and atriums.
+            while(queue.Count>0)
+            {
+                yield return 1;var n=nodes[queue.Dequeue()];
+                foreach(int j in n.AccessFrom)
+                {
+                    var b=nodes[j];
+                    if(b.Span.Cap!=EnclosureConstants.Sky&&!b.ReachesExterior)
+                    { b.ReachesExterior=true;queue.Enqueue(j); }
                 }
             }
 
@@ -103,7 +119,7 @@ namespace Uohd.Enclosures
                     component.Add(j);
                     minFloor = Math.Min(minFloor, a.Floor); maxFloor = Math.Max(maxFloor, a.Floor);
                     minCap = Math.Min(minCap, a.Cap); maxCap = Math.Max(maxCap, a.Cap);
-                    openSide |= n.OpenSide; boundary |= a.Boundary;
+                    boundary |= a.Boundary;
                     id = Math.Min(id, Identity(map, n.Column.X * 22 + n.Region.X0, n.Column.Y * 22 + n.Region.Y0, a.Floor, 0));
                     foreach (int k in n.Links)
                     {
@@ -113,7 +129,13 @@ namespace Uohd.Enclosures
                 }
                 int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
                 foreach (int j in component)
-                { var c = nodes[j].Column; minX = Math.Min(minX, c.X); maxX = Math.Max(maxX, c.X); minY = Math.Min(minY, c.Y); maxY = Math.Max(maxY, c.Y); }
+                {
+                    var n=nodes[j];var c=n.Column;
+                    minX = Math.Min(minX, c.X); maxX = Math.Max(maxX, c.X); minY = Math.Min(minY, c.Y); maxY = Math.Max(maxY, c.Y);
+                    // A reachable opening from the occupied base storey establishes
+                    // a porch. A high ledge in the same air volume does not.
+                    if(n.Span.Floor==minFloor&&n.ReachesExterior) { openSide=true; }
+                }
                 var type = openSide ? (Math.Max(maxX - minX, maxY - minY) >= 14 && Math.Min(maxX - minX, maxY - minY) <= 4 ? VolumeType.Underpass : VolumeType.ArcadeOrPorch)
                     : maxFloor - minFloor >= EnclosureConstants.AtriumFloorDelta && maxCap == minCap ? VolumeType.AtriumOrMezzanine : VolumeType.EnclosedRoom;
                 // Ordinary buildings keep one canopy across storage borders; only mega-canopies use chunk cuts.
@@ -170,9 +192,13 @@ namespace Uohd.Enclosures
                         if (ap == ulong.MaxValue || bp == ulong.MaxValue || ap != bp) { continue; }
                     }
                     if (!nodes[ai].Links.Contains(bi)) { nodes[ai].Links.Add(bi); nodes[bi].Links.Add(ai); }
+                    if(CanStep(a,b)&&!nodes[bi].AccessFrom.Contains(ai)) { nodes[bi].AccessFrom.Add(ai); }
+                    if(CanStep(b,a)&&!nodes[ai].AccessFrom.Contains(bi)) { nodes[ai].AccessFrom.Add(bi); }
                 }
             }
         }
+        private static bool CanStep(AirSpan from,AirSpan to)
+        { return from.Supported && to.Supported && (long)to.Floor-from.Floor<=EnclosureConstants.ExteriorStepUp; }
         // Glazed openings remain local light portals, not room ownership corridors.
         public static bool RoomAir(CellRegion region, AirSpan span)
         {

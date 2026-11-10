@@ -205,6 +205,7 @@ namespace Uohd.World
         public static void Load(string path)
         {
             _roofTileReach = -1;
+            _geometryTileReach = -1;
             _entries.Clear();
             Loaded = true;
             Read(path, false);
@@ -216,6 +217,7 @@ namespace Uohd.World
         public static void Parse(string text, bool overrides)
         {
             _roofTileReach = -1;
+            _geometryTileReach = -1;
             var reader = new JsonReader(text);
             object value;
 

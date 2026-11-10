@@ -7,6 +7,7 @@ namespace Uohd.Enclosures
     public static class EnclosureConstants
     {
         public const int RoomClearance = 16;
+        public const int ExteriorStepUp = Uohd.World.Shapes.KneeHeight;
         public const int CapClearance = 10, LinkOverlap = 10, AtriumFloorDelta = 14;
         public const int SolidStack = 15, StackFoot = 5, LowWallHeight = 8;
         public const double SeeThroughOpacity = 0.7;
@@ -35,7 +36,10 @@ namespace Uohd.Enclosures
         public Facing Facing;
         public Aperture[] Apertures = new Aperture[0];
         public uint[] Footprint; // 22 rows, independent of existing movement/light footprints
-        public Uohd.World.ShapeGeometry Geometry; // Only the explicit ShapeAdapter.GetDetailed path uses this.
+        public Uohd.World.ShapeGeometry Geometry;
+        // Room height bands follow the gameplay support/cap plane of placed floors
+        // and roofs; finite geometry still supplies their horizontal coverage.
+        public bool GameplaySurface;
     }
 
     public struct LandSurface
@@ -74,8 +78,9 @@ namespace Uohd.Enclosures
     {
         public int Bottom, Top;
         public IntervalKind Kind;
+        public bool Support; // top surface can support a walking body
         public bool Passable; // Opening only: arch versus movement-blocking window
-        public ColumnInterval(int bottom, int top, IntervalKind kind, bool passable = false) { Bottom = bottom; Top = top; Kind = kind; Passable = passable; }
+        public ColumnInterval(int bottom, int top, IntervalKind kind, bool passable = false, bool support = false) { Bottom = bottom; Top = top; Kind = kind; Passable = passable; Support = support; }
     }
 
     public sealed class AirSpan
@@ -84,6 +89,7 @@ namespace Uohd.Enclosures
         public ulong VolumeId, WingId;
         public VolumeType Type;
         public int SkyDist = -1; // shortest air-link graph distance; -1 means no path to known sky
+        public bool Supported; // floor comes from land or an explicitly supporting surface
         public bool Boundary; // region stops before enclosure can be proved
     }
 
@@ -106,6 +112,7 @@ namespace Uohd.Enclosures
         public LandSurface? Land;
         public CellRegion[] Regions = new CellRegion[0];
         public RoofSurface[] Roofs = new RoofSurface[0];
+        public RoofSurface[] Slabs = new RoofSurface[0]; // floors and roofs: horizontal ceiling ownership
         public CellRegion At(int cellX, int cellY)
         {
             foreach (var r in Regions)

@@ -11,7 +11,10 @@ namespace Server.Enclosures
         public int Height { get { return _map.Height; } }
         private int Land(int x, int y) { return _map.Tiles.GetLandTile(System.Math.Min(x, Width - 1), System.Math.Min(y, Height - 1)).Z; }
         public ColumnInput Read(int x, int y)
+        { return ColumnBuilder.Gather(x,y,ReadOwned); }
+        private ColumnInput ReadOwned(int x,int y)
         {
+            if(x<0||y<0||x>=Width||y>=Height) { return null; }
             var c = new ColumnInput { X = x, Y = y, Land = new LandSurface { NorthWest = Land(x, y), NorthEast = Land(x + 1, y), SouthEast = Land(x + 1, y + 1), SouthWest = Land(x, y + 1) } };
             foreach (var t in _map.Tiles.GetStaticTiles(x, y)) { Add(c, t.ID, t.Z); }
             foreach (BaseMulti m in _map.GetMultisInSector(x, y))

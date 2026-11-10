@@ -25,6 +25,21 @@ namespace Uohd.Enclosures
             return new SpatialStamp();
         }
 
+        // Architectural membership is a feet-point query. Occupant eligibility additionally
+        // needs room for the whole body; a valid room label alone does not prove clearance.
+        public static bool CanOccupy(EnclosureColumn column, int subX, int subY, int z, int bodyHeight)
+        {
+            if (bodyHeight <= 0) { throw new ArgumentOutOfRangeException("bodyHeight"); }
+            var region = column == null ? null : column.At(subX + 11, subY + 11);
+            if (region == null) { return false; }
+            foreach (var interval in region.Intervals)
+                if (interval.Kind == IntervalKind.Opening && !interval.Passable &&
+                    interval.Top > z && interval.Bottom < (long)z + bodyHeight) { return false; }
+            foreach (var air in region.Air)
+                if (z >= air.Floor && (long)z + bodyHeight <= air.Cap) { return true; }
+            return false;
+        }
+
         public static bool BlocksLight(ColumnInterval interval, int z)
         { return interval.Kind == IntervalKind.Solid && interval.Top > z + EnclosureConstants.BlockBelow && interval.Bottom <= z + EnclosureConstants.BlockAbove; }
 

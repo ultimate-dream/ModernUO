@@ -165,6 +165,7 @@ namespace Uohd.Enclosures
                     }
                 }
             }
+            CompleteFurnitureCoverage(columns, groups.Values);
             var sorted = new List<Group>(groups.Values); sorted.Sort((a,b) => a.Volume != b.Volume ? a.Volume.CompareTo(b.Volume) : a.Wing.CompareTo(b.Wing));
             var volumes = new Dictionary<ulong, ushort>(); var wings = new Dictionary<ulong, ushort>(); var rooms = new List<RoomRecord>();
             foreach (var g in sorted)
@@ -176,6 +177,46 @@ namespace Uohd.Enclosures
             }
             return new RoomTable { Map = map, X = x, Y = y, Revision = revision, Dynamic = dynamic, Rooms = rooms.ToArray(), Coverage = Merge(coverage).ToArray() };
         }
+        // Short air above low furniture is not a walkable ownership corridor, but
+        // the architectural room still owns that column. Extend only an unambiguous
+        // adjacent room with the identical ceiling and a support plane within 8 Z.
+        // Never merge volumes, cross glazing, fill open sky, or invent standalone rooms.
+        private static void CompleteFurnitureCoverage(IList<EnclosureColumn> columns, IEnumerable<Group> groups)
+        {
+            var donors = new Dictionary<Group,RoomBox[]>();
+            foreach (var group in groups) { donors.Add(group,group.Boxes.ToArray()); }
+            foreach (var c in columns) foreach (var region in c.Regions) foreach (var air in region.Air)
+            {
+                if (air.VolumeId != 0 || air.Cap == EnclosureConstants.Sky
+                    || air.Cap-air.Floor < EnclosureConstants.LinkOverlap
+                    || air.Cap-air.Floor >= EnclosureConstants.RoomClearance) { continue; }
+                bool opening=false;
+                foreach (var interval in region.Intervals)
+                    if (interval.Kind == IntervalKind.Opening && interval.Top >= air.Floor) { opening=true; break; }
+                if (opening) { continue; }
+                int x0=c.X*22+region.X0,y0=c.Y*22+region.Y0,x1=c.X*22+region.X1,y1=c.Y*22+region.Y1;
+                Group owner=null; int floor=0; bool ambiguous=false;
+                foreach (var donor in donors) foreach (var box in donor.Value)
+                {
+                    var group=donor.Key;
+                    if (box.Cap != air.Cap || air.Floor <= box.Floor || air.Floor-box.Floor > 8) { continue; }
+                    bool adjacent=(x0==box.X1 || x1==box.X0) && Math.Min(y1,box.Y1)>Math.Max(y0,box.Y0)
+                        || (y0==box.Y1 || y1==box.Y0) && Math.Min(x1,box.X1)>Math.Max(x0,box.X0);
+                    if (!adjacent) { continue; }
+                    if (owner != null && (owner != group || floor != box.Floor)) { ambiguous=true; }
+                    owner=group;floor=box.Floor;
+                }
+                // Existing coarse tile boxes can already own another fine region of
+                // this tile. A short-air extension must never overlap that foreign owner.
+                if (owner != null && !ambiguous)
+                    foreach (var donor in donors) foreach (var box in donor.Value)
+                        if (donor.Key != owner && box.X0<x1 && box.X1>x0 && box.Y0<y1 && box.Y1>y0
+                            && box.Floor<air.Cap && box.Cap>floor) { ambiguous=true; }
+                if (owner != null && !ambiguous)
+                    owner.Boxes.Add(new RoomBox { X0=x0,Y0=y0,X1=x1,Y1=y1,Floor=floor,Cap=air.Cap });
+            }
+        }
+
         // Sweep/merge exact matching faces, until neither axis can reduce the box count.
         public static List<RoomBox> Merge(List<RoomBox> boxes)
         {
