@@ -22,6 +22,7 @@ namespace Server.Network;
 
 public static class OutgoingMobilePackets
 {
+    public static event Action<NetState, Mobile> BedPoseVisible;
     public const int BondedStatusPacketLength = 11;
     public const int DeathAnimationPacketLength = 13;
     // Standard 17 bytes plus the uohd fine sub-tile position and 16-way facing.
@@ -729,5 +730,6 @@ public static class OutgoingMobilePackets
 
         writer.WritePacketLength();
         ns.Send(writer.Span);
+        BedPoseVisible?.Invoke(ns, beheld);
     }
 }
