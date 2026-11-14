@@ -22,6 +22,38 @@ namespace Uohd.BedPose
             }
         }
 
+        public static bool IsFootPiece(ushort graphic)
+        {
+            switch (graphic)
+            {
+                case 0x0A62: case 0x304C: // Single East foot
+                case 0x0A5C: case 0x3050: // Single South foot
+                case 0x0A79: case 0x0A78: // Double East foot
+                case 0x0A7F: case 0x0A7E: // Double South foot
+                case 0x0A8D: case 0x0A8C: // Unmade East foot
+                case 0x0DB1: case 0x0DB0: // Unmade South foot
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool IsHeadPiece(ushort graphic)
+        {
+            switch (graphic)
+            {
+                case 0x0A5D: case 0x304D: // Single East head
+                case 0x0A63: case 0x3051: // Single South head
+                case 0x0A7D: case 0x0A7C: // Double East head
+                case 0x0A83: case 0x0A82: // Double South head
+                case 0x0A91: case 0x0A90: // Unmade East head
+                case 0x0DB5: case 0x0DB4: // Unmade South head
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         // Component locations from the bed addon layouts. Every component of one bed
         // resolves to the same center, even beside another bed or before its art arrives.
         public static void CenterOffset(ushort graphic, out int fineX, out int fineY)
