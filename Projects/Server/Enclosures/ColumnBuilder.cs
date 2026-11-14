@@ -17,7 +17,7 @@ namespace Uohd.Enclosures
             if (uniform)
             {
                 var pieces = new List<ColumnInterval>();
-                if (input.Land.HasValue) { pieces.Add(new ColumnInterval(EnclosureConstants.Below,input.Land.Value.NorthWest,IntervalKind.Solid,false,true)); }
+                if (input.Land.HasValue) { int top=input.Land.Value.NorthWest; pieces.Add(new ColumnInterval(GroundBottom(input,top),top,IntervalKind.Solid,false,true)); }
                 var roofList = new List<RoofSurface>();
                 var slabList = new List<RoofSurface>();
                 foreach (var p in input.Pieces)
@@ -29,7 +29,7 @@ namespace Uohd.Enclosures
                     if(roof||p.Surface||p.Shape!=null&&p.Shape.Class==PieceClass.Floor) { slabList.Add(surface); }
                 }
                 var region = Profile(pieces); region.X1=N; region.Y1=N;
-                return new EnclosureColumn { X=input.X,Y=input.Y,Land=input.Land,Regions=new[] { region },Roofs=roofList.ToArray(),Slabs=slabList.ToArray() };
+                return new EnclosureColumn { X=input.X,Y=input.Y,Land=input.Land,Regions=new[] { region },Roofs=roofList.ToArray(),Slabs=slabList.ToArray(),Walls=WallsOf(input) };
             }
             var cells = new CellRegion[N * N];
             var roofs = new List<RoofSurface>();
@@ -47,7 +47,7 @@ namespace Uohd.Enclosures
                 {
                     var pieces = new List<ColumnInterval>();
                     if (input.Land.HasValue)
-                    { pieces.Add(new ColumnInterval(EnclosureConstants.Below, input.Land.Value.HeightAt(x + 0.5, y + 0.5), IntervalKind.Solid,false,true)); }
+                    { int top=input.Land.Value.HeightAt(x + 0.5, y + 0.5); pieces.Add(new ColumnInterval(GroundBottom(input,top), top, IntervalKind.Solid,false,true)); }
                     foreach (var p in input.Pieces) { Add(pieces, p, x, y); }
                     cells[y * N + x] = Profile(pieces);
                 }
@@ -75,7 +75,38 @@ namespace Uohd.Enclosures
                     regions.Add(r);
                 }
             }
-            return new EnclosureColumn { X = input.X, Y = input.Y, Land = input.Land, Regions = regions.ToArray(), Roofs = roofs.ToArray(),Slabs=slabs.ToArray() };
+            return new EnclosureColumn { X = input.X, Y = input.Y, Land = input.Land, Regions = regions.ToArray(), Roofs = roofs.ToArray(),Slabs=slabs.ToArray(),Walls=WallsOf(input) };
+        }
+
+        // Wall, opening and door pieces standing in this tile (finite offsets ignored): the
+        // doorway detection in VolumeBuilder reads their facing.
+        private static WallPiece[] WallsOf(ColumnInput input)
+        {
+            var list = new List<WallPiece>();
+            foreach (var p in input.Pieces)
+            {
+                var s = p.Shape;
+                if (s == null || p.SubX != 0 || p.SubY != 0) { continue; }
+                if (s.Class != PieceClass.Wall && s.Class != PieceClass.Opening && s.Class != PieceClass.Door && s.Class != PieceClass.LowWall) { continue; }
+                list.Add(new WallPiece { Facing = s.Facing, Class = s.Class, Bottom = p.Z, Top = p.Top });
+            }
+            return list.ToArray();
+        }
+
+        // Land is solid ground down to the world's bottom, except over a cellar: a supporting floor
+        // at least a room's height below the land surface in the same tile (the tavern at
+        // 1607-1631,1575-1591 has its cellar at -20 under a land floor at 0). There the land is the
+        // cellar's ceiling slab and the air under it is the cellar.
+        private const int LandSlab = 1;
+        private static int GroundBottom(ColumnInput input, int landTop)
+        {
+            foreach (var p in input.Pieces)
+            {
+                bool floor = p.Surface || p.Shape != null && (p.Shape.Class == PieceClass.Floor || p.Shape.GameplaySurface);
+                if (floor && p.Shape?.Class != PieceClass.Roof && p.Top <= landTop - EnclosureConstants.RoomClearance - LandSlab && p.Top >= landTop - 64)
+                { return landTop - LandSlab; }
+            }
+            return EnclosureConstants.Below;
         }
 
         private static bool UniformSurface(StructuralShape shape)

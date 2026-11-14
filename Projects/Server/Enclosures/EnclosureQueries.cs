@@ -165,7 +165,7 @@ namespace Uohd.Enclosures
                             Facing = Facing.East, Apertures = kind == PieceClass.Opening ? new[] { new Aperture { Start = 0, End = 22, Sill = 0, Lintel = p.Top - p.Bottom, Passable = p.Passable } } : new Aperture[0] } });
                     }
                 }
-                merged.Pieces.AddRange(input.Pieces); var refined = ColumnBuilder.Build(merged); refined.Roofs = baseColumn.Roofs; result.Add(refined);
+                merged.Pieces.AddRange(input.Pieces); var refined = ColumnBuilder.Build(merged); refined.Roofs = baseColumn.Roofs; refined.Slabs = baseColumn.Slabs; result.Add(refined);
             }
             VolumeBuilder.Calculate(map, result, barriers, parent);
             return result.ToArray();

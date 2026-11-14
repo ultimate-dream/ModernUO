@@ -13,7 +13,7 @@ namespace Uohd.Enclosures
             public readonly List<int> Links = new List<int>();
             public readonly List<int> AirLinks = new List<int>();
             public readonly List<int> AccessFrom = new List<int>();
-            public bool OpenSide, Exterior, ReachesExterior;
+            public bool OpenSide, Exterior, ReachesExterior, Pinched, Threshold;
         }
         private static long Key(int x, int y) { return ((long)x << 32) | (uint)y; }
 
@@ -54,34 +54,50 @@ namespace Uohd.Enclosures
                     { foreach (var a in r.Air) { a.Boundary = true; } }
                 }
             }
+            // A sliver of air between finite wall pieces, or between a wall and its tile's edge, can
+            // touch two spaces. No one can pass through it, so it never joins them: a pinched node
+            // may belong to a room but conducts neither ownership nor exterior access.
+            foreach (var n in nodes) { yield return 1; n.Pinched = IsPinched(n, lookup); n.Threshold = IsThreshold(n, lookup); }
             var queue = new Queue<int>();
             // A missing roof tile inside walls is not an open side to the street. Find
             // exterior sky horizontally at floor level, without stepping over a storey wall.
+            // Each step is one a walker could take (knee height): sky over a sloping eave or a
+            // roof rises a little per cell, and a looser limit let "exterior" climb the roof,
+            // run along wall tops and drop into a slit between a wall and its roof inside.
             for (int i=0;i<nodes.Count;i++)
             { var n=nodes[i]; if (n.Span.Cap==EnclosureConstants.Sky&&n.Span.Boundary) { n.Exterior=true; queue.Enqueue(i); } }
             while (queue.Count>0)
             {
                 yield return 1; var n=nodes[queue.Dequeue()];
+                if (n.Pinched) { continue; }
                 foreach (int j in n.Links)
-                { var b=nodes[j]; if (!b.Exterior&&b.Span.Cap==EnclosureConstants.Sky&&Math.Abs((long)b.Span.Floor-n.Span.Floor)<EnclosureConstants.RoomClearance) { b.Exterior=true; queue.Enqueue(j); } }
+                { var b=nodes[j]; if (!b.Exterior&&b.Span.Cap==EnclosureConstants.Sky&&Math.Abs((long)b.Span.Floor-n.Span.Floor)<=EnclosureConstants.ExteriorStepUp) { b.Exterior=true; queue.Enqueue(j); } }
             }
             for(int i=0;i<nodes.Count;i++)
             {
                 var n=nodes[i];
-                if (n.Span.Cap==EnclosureConstants.Sky) { continue; }
+                if (n.Span.Cap==EnclosureConstants.Sky||n.Pinched) { continue; }
                 foreach (int j in n.Links)
                 {
                     var b=nodes[j]; int lo=Math.Max(n.Span.Floor,b.Span.Floor),hi=Math.Min(n.Span.Cap,b.Span.Cap);
-                    if (b.Exterior&&CanStep(n.Span,b.Span)&&!OpeningAt(n.Region,lo,hi)&&!OpeningAt(b.Region,lo,hi))
-                    { n.OpenSide=true;n.ReachesExterior=true;queue.Enqueue(i);break; }
+                    if (b.Exterior&&!b.Pinched&&CanStep(n.Span,b.Span)&&!OpeningAt(n.Region,lo,hi)&&!OpeningAt(b.Region,lo,hi))
+                    {
+                        // A doorway (an arch or door frame, with or without its door) onto the street
+                        // does not open the room: only a side with no wall does (a porch, an arcade).
+                        if (n.Threshold) { break; }
+                        n.OpenSide=true;n.ReachesExterior=true;queue.Enqueue(i);break;
+                    }
                 }
             }
             // Exterior access is directed: walking down from a porch is possible,
             // but an overlapping air band above a high wall is not a step up.
             // Capped ownership links remain unchanged for galleries and atriums.
+            // A threshold (a doorway or archway: a passable opening in a wall) ends the porch: the
+            // room behind a doorless entrance is still a room, with the porch outside it.
             while(queue.Count>0)
             {
                 yield return 1;var n=nodes[queue.Dequeue()];
+                if(n.Pinched||n.Threshold) { continue; }
                 foreach(int j in n.AccessFrom)
                 {
                     var b=nodes[j];
@@ -104,9 +120,14 @@ namespace Uohd.Enclosures
                 }
             }
             var seen = new bool[nodes.Count];
+            // Rooms start from walkable air only: a supported floor (land or a walking surface) that
+            // is not a sliver. Other air (a sliver, air over a wall top or a block, under an eave
+            // beam) joins the room whose air it touches; air that touches none belongs to no room.
+            // A ledge outside a wall under the eaves is not a tiny room, and a slit inside a wall is
+            // no one's: neither may fence the rooms on either side (peeling, lighting).
             for (int i = 0; i < nodes.Count; i++)
             {
-                if (seen[i] || !RoomAir(nodes[i].Region,nodes[i].Span) || nodes[i].Span.Cap == EnclosureConstants.Sky) { continue; }
+                if (seen[i] || nodes[i].Pinched || !nodes[i].Span.Supported || !RoomAir(nodes[i].Region,nodes[i].Span) || nodes[i].Span.Cap == EnclosureConstants.Sky) { continue; }
                 var component = new List<int>();
                 seen[i] = true; queue.Enqueue(i);
                 int minFloor = int.MaxValue, maxFloor = int.MinValue, minCap = int.MaxValue, maxCap = int.MinValue;
@@ -117,14 +138,25 @@ namespace Uohd.Enclosures
                     yield return 1;
                     int j = queue.Dequeue(); var n = nodes[j]; var a = n.Span;
                     component.Add(j);
-                    minFloor = Math.Min(minFloor, a.Floor); maxFloor = Math.Max(maxFloor, a.Floor);
-                    minCap = Math.Min(minCap, a.Cap); maxCap = Math.Max(maxCap, a.Cap);
+                    // Storeys are walkable floors: a sliver at a railing's foot or a wall's edge, or air
+                    // over a counter's base or a wall top, is not a storey of the room.
+                    if (!n.Pinched && a.Supported)
+                    {
+                        minFloor = Math.Min(minFloor, a.Floor); maxFloor = Math.Max(maxFloor, a.Floor);
+                        minCap = Math.Min(minCap, a.Cap); maxCap = Math.Max(maxCap, a.Cap);
+                    }
                     boundary |= a.Boundary;
                     id = Math.Min(id, Identity(map, n.Column.X * 22 + n.Region.X0, n.Column.Y * 22 + n.Region.Y0, a.Floor, 0));
+                    if (n.Pinched) { continue; }
                     foreach (int k in n.Links)
                     {
-                        // Open sky is a boundary, not a corridor joining unrelated buildings.
-                        if (!seen[k] && nodes[k].Span.Cap != EnclosureConstants.Sky) { seen[k] = true; queue.Enqueue(k); }
+                        // Open sky is a boundary, not a corridor joining unrelated buildings; and porch
+                        // air (reaching the exterior) and the sheltered room behind its threshold are
+                        // separate volumes. (Without a threshold between them they stay one: a gallery
+                        // open to the sky above a closed orchestra is one atrium.)
+                        if (!seen[k] && nodes[k].Span.Cap != EnclosureConstants.Sky
+                            && (nodes[k].ReachesExterior == n.ReachesExterior || !n.Threshold && !nodes[k].Threshold))
+                        { seen[k] = true; queue.Enqueue(k); }
                     }
                 }
                 int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
@@ -134,13 +166,42 @@ namespace Uohd.Enclosures
                     minX = Math.Min(minX, c.X); maxX = Math.Max(maxX, c.X); minY = Math.Min(minY, c.Y); maxY = Math.Max(maxY, c.Y);
                     // A reachable opening from the occupied base storey establishes
                     // a porch. A high ledge in the same air volume does not.
-                    if(n.Span.Floor==minFloor&&n.ReachesExterior) { openSide=true; }
+                    if(n.Span.Floor<=minFloor+EnclosureConstants.ExteriorStepUp&&n.ReachesExterior&&!n.Pinched) { openSide=true; } // the base storey: floors a step apart (a railing's foot) are one
                 }
+                // No space for a body under a ceiling anywhere (an eave strip along a wall, a niche,
+                // the street under a wall top's overhang): not a room; it stays outdoors (open) or
+                // unlabeled covered air.
+                // Nor is one with less walkable floor under a ceiling than MinRoomTiles: the street
+                // under a wall-walk's overhang, a void inside a wall's base.
+                // A refinement (parentVolume: the authoritative rooms) keeps exactly the air the
+                // authority labelled: a door's state may split a room, never unmake it.
+                if (parentVolume != null)
+                {
+                    var seed = nodes[component[0]];
+                    ulong authority = parentVolume(seed.Column.X * EnclosureConstants.Cells + seed.Region.X0, seed.Column.Y * EnclosureConstants.Cells + seed.Region.Y0, seed.Span.Floor);
+                    if (authority == 0 || authority == ulong.MaxValue) { continue; }
+                }
+                bool sheltered = parentVolume != null; int floorCells = parentVolume != null ? int.MaxValue : 0;
+                Func<int, int, EnclosureColumn> read = (x, y) => { EnclosureColumn c; return lookup.TryGetValue(Key(x, y), out c) ? c : null; };
+                foreach (int j in component)
+                {
+                    yield return 1;
+                    if (parentVolume != null) { break; }
+                    var n = nodes[j];
+                    if (n.Pinched || !n.Span.Supported || !Ceilinged(n.Column, n.Span)) { continue; }
+                    floorCells += (n.Region.X1 - n.Region.X0) * (n.Region.Y1 - n.Region.Y0);
+                    if (!sheltered && IsSheltered(n.Column, n.Region, n.Span, read)) { sheltered = true; }
+                    if (sheltered && floorCells >= MinRoomTiles * EnclosureConstants.Cells * EnclosureConstants.Cells) { break; }
+                }
+                if (!sheltered) { continue; }
+                // A closet behind a door is a room however small.
+                if (floorCells < MinRoomTiles * EnclosureConstants.Cells * EnclosureConstants.Cells && (openSide || !Doored(component, nodes, barriers))) { continue; }
                 var type = openSide ? (Math.Max(maxX - minX, maxY - minY) >= 14 && Math.Min(maxX - minX, maxY - minY) <= 4 ? VolumeType.Underpass : VolumeType.ArcadeOrPorch)
                     : maxFloor - minFloor >= EnclosureConstants.AtriumFloorDelta && maxCap == minCap ? VolumeType.AtriumOrMezzanine : VolumeType.EnclosedRoom;
                 // Ordinary buildings keep one canopy across storage borders; only mega-canopies use chunk cuts.
                 bool mega = (maxX-minX+1)*(maxY-minY+1) > 1024 || maxX-minX+1 > 64 || maxY-minY+1 > 64;
                 var wingSeen = new HashSet<int>();
+                var members = new HashSet<int>(component);
                 foreach (int j in component)
                 {
                     if (!wingSeen.Add(j)) { continue; }
@@ -151,10 +212,11 @@ namespace Uohd.Enclosures
                         yield return 1;
                         int k = queue.Dequeue(); var n = nodes[k]; wing.Add(k);
                         wingId = Math.Min(wingId, Identity(map, n.Column.X * 22 + n.Region.X0, n.Column.Y * 22 + n.Region.Y0, n.Span.Floor, 1));
+                        if (n.Pinched && k != j) { continue; }
                         foreach (int next in n.Links)
                         {
                             var nn = nodes[next];
-                            if (nn.Span.Cap != EnclosureConstants.Sky && (!mega || EnclosureConstants.ChunkOf(nn.Column.X) == cx && EnclosureConstants.ChunkOf(nn.Column.Y) == cy) && wingSeen.Add(next))
+                            if (nn.Span.Cap != EnclosureConstants.Sky && members.Contains(next) && (!mega || EnclosureConstants.ChunkOf(nn.Column.X) == cx && EnclosureConstants.ChunkOf(nn.Column.Y) == cy) && wingSeen.Add(next))
                             { queue.Enqueue(next); }
                         }
                     }
@@ -197,6 +259,156 @@ namespace Uohd.Enclosures
                 }
             }
         }
+        // Clearance a passage needs on each side of a cell, in fine cells: narrower air is a sliver.
+        public const int PassageClearance = 3;
+
+        // Whether no cell of this node has open air at its height PassageClearance cells around it
+        // (in its own tile or the next ones). Regions at least that wide inside are never pinched.
+        private static bool IsPinched(Node n, Dictionary<long, EnclosureColumn> lookup)
+        {
+            return IsSliver(n.Column, n.Region, n.Span, (x, y) => { EnclosureColumn c; return lookup.TryGetValue(Key(x, y), out c) ? c : null; });
+        }
+        /// <summary>Whether this air is a sliver: no cell of it has open air at its height
+        /// PassageClearance cells around it. read returns null for a column outside the build (open).</summary>
+        public static bool IsSliver(EnclosureColumn column, CellRegion r, AirSpan span, Func<int, int, EnclosureColumn> read)
+        {
+            return !HasSquare(column, r, span, read, PassageClearance, false);
+        }
+        // Half the side, in fine cells, of the covered square a body needs: a room has at least one
+        // walkable cell with that much covered air around it. Less is an eave strip or a niche.
+        public const int ShelterClearance = 4;
+        // Walkable floor under a ceiling a room needs at least, in tiles. Settable only so the
+        // self-tests can check other rules on one-tile buildings; never changed in a bake.
+        public static int MinRoomTiles = 2;
+        /// <summary>Whether this air has space for a body under a ceiling (see ShelterClearance and
+        /// Ceilinged).</summary>
+        public static bool IsSheltered(EnclosureColumn column, CellRegion r, AirSpan span, Func<int, int, EnclosureColumn> read)
+        {
+            return Ceilinged(column, span) && HasSquare(column, r, span, read, ShelterClearance, true);
+        }
+        // A ceiling is a floor or a roof over the air (a slab whose height range holds the cap), or
+        // the land over a cellar or a cave. The top of a wall overhanging the street is none.
+        public static bool Ceilinged(EnclosureColumn column, AirSpan span)
+        {
+            if (span.Cap == EnclosureConstants.Sky) { return false; }
+            foreach (var slab in column.Slabs) { if (span.Cap >= slab.Z - 2 && span.Cap <= slab.Top + 2) { return true; } }
+            if (column.Land.HasValue)
+            {
+                var l = column.Land.Value;
+                int lo = Math.Min(Math.Min(l.NorthWest, l.NorthEast), Math.Min(l.SouthEast, l.SouthWest));
+                int hi = Math.Max(Math.Max(l.NorthWest, l.NorthEast), Math.Max(l.SouthEast, l.SouthWest));
+                if (span.Cap >= lo - 2 && span.Cap <= hi) { return true; }
+            }
+            return false;
+        }
+        // Whether some cell of r has a (2P+1)^2 square around it of air overlapping span (covered
+        // air only, when covered), in its own tile or the next ones.
+        private static bool HasSquare(EnclosureColumn column, CellRegion r, AirSpan span, Func<int, int, EnclosureColumn> read, int P, bool covered)
+        {
+            const int N = EnclosureConstants.Cells;
+            if (r.X1 - r.X0 >= 2 * P + 1 && r.Y1 - r.Y0 >= 2 * P + 1) { return true; }
+            int w = r.X1 - r.X0 + 2 * P, h = r.Y1 - r.Y0 + 2 * P;
+            // Open cells of the grown rectangle, then whether any cell's (2P+1)^2 square is all open.
+            var open = new int[(w + 1) * (h + 1)];
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int fx = column.X * N + r.X0 - P + x, fy = column.Y * N + r.Y0 - P + y;
+                    int tx = FloorDiv(fx, N), ty = FloorDiv(fy, N);
+                    EnclosureColumn c = tx == column.X && ty == column.Y ? column : read(tx, ty);
+                    bool ok;
+                    if (c == null) { ok = !covered; }
+                    else
+                    {
+                        var cr = c.At(fx - tx * N, fy - ty * N); ok = false;
+                        if (cr != null)
+                        {
+                            foreach (var b in cr.Air)
+                            { if ((!covered || b.Cap != EnclosureConstants.Sky) && Math.Min(b.Cap, span.Cap) - Math.Max(b.Floor, span.Floor) >= EnclosureConstants.LinkOverlap) { ok = true; break; } }
+                        }
+                    }
+                    open[(y + 1) * (w + 1) + x + 1] = (ok ? 1 : 0) + open[y * (w + 1) + x + 1] + open[(y + 1) * (w + 1) + x] - open[y * (w + 1) + x];
+                }
+            }
+            int side = 2 * P + 1;
+            for (int y = 0; y + side <= h; y++)
+            {
+                for (int x = 0; x + side <= w; x++)
+                {
+                    int sum = open[(y + side) * (w + 1) + x + side] - open[y * (w + 1) + x + side] - open[(y + side) * (w + 1) + x] + open[y * (w + 1) + x];
+                    if (sum == side * side) { return true; }
+                }
+            }
+            return false;
+        }
+        // A doorway: air in an opening (an arch, a window), or a tile with no wall at walking height
+        // between two walls of one wall line (or door/arch frames), at most three tiles apart.
+        private const int DoorwayTiles = 3;
+        private static bool IsThreshold(Node n, Dictionary<long, EnclosureColumn> lookup)
+        {
+            int floor = n.Span.Floor;
+            if (OpeningAt(n.Region, floor, Math.Min(n.Span.Cap, floor + EnclosureConstants.RoomClearance))) { return true; }
+            foreach (var w in n.Column.Walls)
+            {
+                // Any air in a door or arch frame's tile is in the doorway.
+                if ((w.Class == PieceClass.Opening || w.Class == PieceClass.Door) && w.Bottom <= floor + 4 && w.Top >= floor + 14) { return true; }
+            }
+            if (Walled(n.Column, floor, Facing.None)) { return false; }
+            return Flanked(n.Column, floor, 1, 0, Facing.South, lookup) || Flanked(n.Column, floor, 0, 1, Facing.East, lookup);
+        }
+        // Walls on both sides along (dx,dy) within DoorwayTiles in all.
+        private static bool Flanked(EnclosureColumn c, int floor, int dx, int dy, Facing run, Dictionary<long, EnclosureColumn> lookup)
+        {
+            int before = 0, after = 0;
+            for (int k = 1; k <= DoorwayTiles && before == 0; k++)
+            {
+                EnclosureColumn o;
+                if (!lookup.TryGetValue(Key(c.X - dx * k, c.Y - dy * k), out o)) { break; }
+                if (Walled(o, floor, run)) { before = k; } else if (Walled(o, floor, Facing.None)) { break; }
+            }
+            if (before == 0) { return false; }
+            for (int k = 1; k <= DoorwayTiles - before + 1 && after == 0; k++)
+            {
+                EnclosureColumn o;
+                if (!lookup.TryGetValue(Key(c.X + dx * k, c.Y + dy * k), out o)) { break; }
+                if (Walled(o, floor, run)) { after = k; } else if (Walled(o, floor, Facing.None)) { break; }
+            }
+            return after != 0;
+        }
+        // A wall-class piece covering walking height above floor: of the given run (any when None;
+        // door and arch frames count for either run).
+        private static bool Walled(EnclosureColumn c, int floor, Facing run)
+        {
+            foreach (var w in c.Walls)
+            {
+                if (w.Bottom > floor + 4 || w.Top < floor + 14) { continue; }
+                if (run == Facing.None || w.Class == PieceClass.Opening || w.Class == PieceClass.Door) { return true; }
+                bool alongX = w.Facing == Facing.North || w.Facing == Facing.South;
+                if (alongX == (run == Facing.South)) { return true; }
+            }
+            return false;
+        }
+        // Whether a door (a door piece in a member's tile, or a closed door's edge barrier on a
+        // member's air) opens onto this space.
+        private static bool Doored(List<int> component, List<Node> nodes, IList<EdgeBarrier> barriers)
+        {
+            const int N = EnclosureConstants.Cells;
+            foreach (int j in component)
+            {
+                var n = nodes[j];
+                foreach (var w in n.Column.Walls) { if (w.Class == PieceClass.Door) { return true; } }
+                int x0 = n.Column.X * N + n.Region.X0, x1 = n.Column.X * N + n.Region.X1, y0 = n.Column.Y * N + n.Region.Y0, y1 = n.Column.Y * N + n.Region.Y1;
+                foreach (var b in barriers)
+                {
+                    if (b.Top <= n.Span.Floor || b.Bottom >= n.Span.Cap) { continue; }
+                    if (b.Vertical ? b.X >= x0 && b.X <= x1 && b.Along1 > y0 && b.Along0 < y1 : b.Y >= y0 && b.Y <= y1 && b.Along1 > x0 && b.Along0 < x1) { return true; }
+                }
+            }
+            return false;
+        }
+        private static int FloorDiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
         private static bool CanStep(AirSpan from,AirSpan to)
         { return from.Supported && to.Supported && (long)to.Floor-from.Floor<=EnclosureConstants.ExteriorStepUp; }
         // Glazed openings remain local light portals, not room ownership corridors.

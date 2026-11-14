@@ -106,6 +106,11 @@ namespace Uohd.Enclosures
         public RoofNormal Normal;
     }
 
+    public struct WallPiece
+    {
+        public Facing Facing; public PieceClass Class; public int Bottom, Top;
+    }
+
     public sealed class EnclosureColumn
     {
         public int X, Y;
@@ -113,6 +118,7 @@ namespace Uohd.Enclosures
         public CellRegion[] Regions = new CellRegion[0];
         public RoofSurface[] Roofs = new RoofSurface[0];
         public RoofSurface[] Slabs = new RoofSurface[0]; // floors and roofs: horizontal ceiling ownership
+        public WallPiece[] Walls = new WallPiece[0]; // tall wall-class pieces: doorway (threshold) detection; not serialized
         public CellRegion At(int cellX, int cellY)
         {
             foreach (var r in Regions)
