@@ -7239,7 +7239,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             }
         }
 
-        foreach (var item in m_Map.GetItemsInRange(m_Location, Core.GlobalMaxUpdateRange))
+        foreach (var item in m_Map.GetItemsInRange(m_Location, Core.MaxItemUpdateRange))
         {
             if (InRange(item.Location, item.GetUpdateRange(this)))
             {
@@ -7315,7 +7315,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             }
         }
 
-        foreach (var item in m_Map.GetItemsInRange(m_Location, Core.GlobalMaxUpdateRange))
+        foreach (var item in m_Map.GetItemsInRange(m_Location, Core.MaxItemUpdateRange))
         {
             if (CanSee(item) && InRange(item.Location, item.GetUpdateRange(this)))
             {
@@ -7324,10 +7324,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         }
 
         var range = new Rectangle2D(
-            m_Location.X - Core.GlobalMaxUpdateRange,
-            m_Location.Y - Core.GlobalMaxUpdateRange,
-            Core.GlobalMaxUpdateRange * 2 + 1,
-            Core.GlobalMaxUpdateRange * 2 + 1
+            m_Location.X - Core.MaxItemUpdateRange,
+            m_Location.Y - Core.MaxItemUpdateRange,
+            Core.MaxItemUpdateRange * 2 + 1,
+            Core.MaxItemUpdateRange * 2 + 1
         );
 
         foreach (var multi in m_Map.GetMultisInBounds(range))
@@ -7773,7 +7773,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                     m.SendOPLPacketTo(ourState);
                 }
 
-                foreach (var item in map.GetItemsInRange(newLocation, Core.GlobalMaxUpdateRange))
+                foreach (var item in map.GetItemsInRange(newLocation, Core.MaxItemUpdateRange))
                 {
                     var range = item.GetUpdateRange(this);
                     var loc = item.Location;

@@ -321,7 +321,14 @@ public static class Core
 
     public static int GlobalMaxUpdateRange { get; set; } = 24;
 
+    // Items on the ground go out further than mobiles: doors, signs and lamp posts are in view well
+    // before GlobalUpdateRange in a large window, zoomed out, or in the 3D views (PROTOCOL.md, items).
+    public static int ItemUpdateRange { get; set; } = 32;
+
     public static int LightRangeMargin { get; set; } = 6;
+
+    // The furthest any item goes out (a light source): the radius to search for items to send.
+    public static int MaxItemUpdateRange => ItemUpdateRange + LightRangeMargin;
 
     public static int ScriptItems => _itemCount;
     public static int ScriptMobiles => _mobileCount;

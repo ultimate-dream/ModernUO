@@ -240,9 +240,11 @@ namespace Server.Enclosures
                     Send(ns,EnclosureWire.Control(EnclosureWire.Reset,observer.Content)); observer.Accepted=true;
                 }
 #if ENCLOSURES_MODERN
-                int range = 18 + EnclosureConstants.LightMargin;
+                // As far as items go (doors, multis), plus the light margin (PROTOCOL.md, items).
+                int range = Core.ItemUpdateRange + EnclosureConstants.LightMargin;
 #else
-                int range = ns.UpdateRange + EnclosureConstants.LightMargin;
+                // As far as items go (doors, multis), plus the light margin (PROTOCOL.md, items).
+                int range = Math.Max(ns.UpdateRange, Core.ItemUpdateRange) + EnclosureConstants.LightMargin;
 #endif
                 int x0 = mobile.X-range, x1 = mobile.X+range, y0 = mobile.Y-range, y1 = mobile.Y+range;
                 EnclosureRebuilder rebuilder;

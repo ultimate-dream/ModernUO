@@ -206,24 +206,14 @@ namespace Server.Multis
 
         public bool IsFixture(Item item) => Fixtures.Contains(item);
 
-        public override int GetMaxUpdateRange() => 24;
+        // Items' range plus half the house, up to the furthest any item goes (PROTOCOL.md, items).
+        public override int GetMaxUpdateRange() => Core.MaxItemUpdateRange;
 
         public override int GetUpdateRange(Mobile m)
         {
             var w = CurrentState.Components.Width;
             var h = CurrentState.Components.Height - 1;
-            var v = 18 + (w > h ? w : h) / 2;
-
-            if (v > 24)
-            {
-                v = 24;
-            }
-            else if (v < 18)
-            {
-                v = 18;
-            }
-
-            return v;
+            return Math.Clamp(Core.ItemUpdateRange + (w > h ? w : h) / 2, Core.ItemUpdateRange, Core.MaxItemUpdateRange);
         }
 
         public void SetInitialState()

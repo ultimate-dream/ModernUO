@@ -110,9 +110,10 @@ public abstract partial class BaseMulti : Item
         PathInteriorCacheState = MultiInteriorCacheState.Unknown;
     }
 
-    public override int GetMaxUpdateRange() => 22;
+    // A few tiles past other items: a multi is sent by its center (PROTOCOL.md, items).
+    public override int GetMaxUpdateRange() => Core.ItemUpdateRange + 4;
 
-    public override int GetUpdateRange(Mobile m) => 22;
+    public override int GetUpdateRange(Mobile m) => Core.ItemUpdateRange + 4;
 
     public virtual bool Contains(Point2D p) => Contains(p.m_X, p.m_Y);
 

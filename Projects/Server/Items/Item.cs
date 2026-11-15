@@ -3443,13 +3443,14 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
         }
     }
 
-    // Light sources go out further than other items, so their light reaches a client's screen before
-    // they do (PROTOCOL.md, light sources). Mobiles moving search GlobalMaxUpdateRange, which bounds it.
-    public int LightUpdateRange => Math.Min(Core.GlobalUpdateRange + Core.LightRangeMargin, Core.GlobalMaxUpdateRange);
+    // Items go out further than mobiles, and light sources further still, so they and their light
+    // reach a client's screen before they come into view (PROTOCOL.md, items and light sources).
+    // Mobiles moving search Core.MaxItemUpdateRange for items to send, which bounds it.
+    public int LightUpdateRange => Core.ItemUpdateRange + Core.LightRangeMargin;
 
-    public virtual int GetMaxUpdateRange() => ItemData.LightSource ? LightUpdateRange : 18;
+    public virtual int GetMaxUpdateRange() => ItemData.LightSource ? LightUpdateRange : Core.ItemUpdateRange;
 
-    public virtual int GetUpdateRange(Mobile m) => ItemData.LightSource ? LightUpdateRange : 18;
+    public virtual int GetUpdateRange(Mobile m) => ItemData.LightSource ? LightUpdateRange : Core.ItemUpdateRange;
 
     public virtual void SendInfoTo(NetState ns, ReadOnlySpan<byte> world = default)
     {
