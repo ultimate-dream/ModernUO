@@ -162,6 +162,22 @@ public class FootprintMovementTests : IDisposable
         Assert.False(Shapes.CanSweep(0, 0, 1, 0, -2, 0, Overlap)); // through the deepest point
     }
 
+    [Fact]
+    public void Sweep_FromInsideAFootprint_MayMoveAlongItButNotIntoAnother()
+    {
+        // A door swung onto the body: depth 2 across the strip y -2..2, clear outside it; a second
+        // obstacle at x 6..7.
+        int Overlap(int tx, int ty, int sx, int sy) => sx is >= 6 and <= 7 ? 3 : Math.Abs(sy) <= 2 ? 2 : 0;
+
+        Assert.True(Shapes.CanSweep(0, 0, 0, 0, 3, 0, Overlap));   // along the door at the same depth
+        Assert.True(Shapes.CanSweep(0, 0, 0, 0, 0, 4, Overlap));   // straight out
+        Assert.False(Shapes.CanSweep(0, 0, 0, 0, 7, 0, Overlap));  // along it into the other obstacle
+        // Out of the door, then into the other obstacle within one step: blocked.
+        int Corner(int tx, int ty, int sx, int sy) => sy <= 0 ? 2 : sy >= 3 ? 3 : 0;
+        Assert.False(Shapes.CanSweep(0, 0, 0, 0, 0, 4, Corner));
+        Assert.True(Shapes.CanSweep(0, 0, 0, 0, 0, 2, Corner));
+    }
+
     // Britain's Sweet Dreams inn: a stone foundation (z 10..18) under the porch boards (z 20), with
     // the body climbing to it from a stair at z 15 or 17.
     [Theory]

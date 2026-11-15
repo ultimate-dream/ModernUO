@@ -4604,8 +4604,13 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 CalcMoves.Offset(tileDir, ref targetX, ref targetY);
 
                 // Impassable items on the next tile with a footprint don't block the step: the sweep
-                // above has checked it against them.
-                CalcMoves.SetFineTarget(targetX, targetY);
+                // above has checked it against them with the body's disc. A point body (an AI tile
+                // move, radius 0) sweeps only a line, which could thread a table's tile between its
+                // footprint's cells: it takes the classic tile check, as classic tile moves do.
+                if ((_bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius) > 0)
+                {
+                    CalcMoves.SetFineTarget(targetX, targetY);
+                }
 
                 try
                 {

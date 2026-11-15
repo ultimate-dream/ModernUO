@@ -626,9 +626,10 @@ namespace Uohd.World
         // over a footprint thinner than the step (a 2-3 cell wall against a 6-unit step) or leave a
         // tile through the wall standing on it. The points are the same integers everywhere:
         // point k (1..PathLength) is the start plus (dx * k / n, dy * k / n), truncating, in
-        // absolute fine units (tile * Cells + sub). A step is allowed when every point is clear
-        // (overlap 0) or, for a body that starts inside a footprint, strictly less deep than where
-        // it started: it may only work its way out, never further in.
+        // absolute fine units (tile * Cells + sub). A step is allowed when no point is deeper in
+        // obstacles than the point before it (the first, than the start): a clear body stays
+        // clear, and a body that starts inside a footprint (a door swung onto it, a teleport) may
+        // move out of it, or along it at the same depth, but never further in or into another.
 
         /// <summary>Number of points a step of (dx, dy) fine units passes (its last is where it lands).</summary>
         public static int PathLength(int dx, int dy)
@@ -668,7 +669,7 @@ namespace Uohd.World
                 return true;
             }
 
-            int start = overlapAt(tileX, tileY, subX, subY);
+            int previous = overlapAt(tileX, tileY, subX, subY);
             int absX = tileX * Cells + subX, absY = tileY * Cells + subY;
 
             for (int k = 1; k <= n; k++)
@@ -680,10 +681,12 @@ namespace Uohd.World
 
                 int overlap = overlapAt(tx, ty, sx, sy);
 
-                if (overlap != 0 && overlap >= start)
+                if (overlap > previous)
                 {
                     return false;
                 }
+
+                previous = overlap;
             }
 
             return true;
