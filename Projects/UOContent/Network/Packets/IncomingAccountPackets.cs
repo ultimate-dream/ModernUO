@@ -482,6 +482,8 @@ public static class IncomingAccountPackets
             state.CompressionEnabled = true;
 
             state.SendSupportedFeature();
+            // Use a standard extended packet so clients can select framing before entering the world.
+            state.Send(stackalloc byte[] { 0xBF, 0, 6, 0, 0x85, 1 });
             state.SendCharacterList();
         }
         else
