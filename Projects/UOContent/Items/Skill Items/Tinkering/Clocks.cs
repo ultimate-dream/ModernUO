@@ -1,5 +1,7 @@
 using System;
 using ModernUO.Serialization;
+using Server.Commands;
+using Uohd.Celestial;
 
 namespace Server.Items;
 
@@ -22,7 +24,6 @@ public partial class Clock : Item
     public const double SecondsPerUOMinute = 5.0;
     public const double MinutesPerUODay = SecondsPerUOMinute * 24;
 
-    private static readonly DateTime WorldStart = new(1997, 9, 1);
 
     [Constructible]
     public Clock(int itemID = 0x104B) : base(itemID)
@@ -57,20 +58,10 @@ public partial class Clock : Item
 
     public static void GetTime(Map map, int x, int y, out int hours, out int minutes, out int totalMinutes)
     {
-        var timeSpan = Core.Now - WorldStart;
-
-        totalMinutes = (int)(timeSpan.TotalSeconds / SecondsPerUOMinute);
-
-        if (map != null)
-        {
-            totalMinutes += map.MapIndex * 320;
-        }
-
-        // Really on OSI this must be by subserver
-        totalMinutes += x / 16;
-
-        hours = totalMinutes / 60 % 24;
-        minutes = totalMinutes % 60;
+        totalMinutes = (int)WorldTimeCommands.Clock.LocalMinutes(Core.Now, map?.MapIndex ?? 0, x);
+        int localMinute = WorldClock.MinuteOfDay(totalMinutes);
+        hours = localMinute / 60;
+        minutes = localMinute % 60;
     }
 
     public static void GetTime(out int generalNumber, out string exactTime)

@@ -1,5 +1,6 @@
 using System;
 using ModernUO.CodeGeneratedEvents;
+using Server.Commands;
 using Server.Engines.BuffIcons;
 using Server.Items;
 using Server.Mobiles;
@@ -61,7 +62,11 @@ namespace Server
         }
 
         [OnEvent(nameof(PlayerMobile.PlayerLoginEvent))]
-        public static void OnLogin(PlayerMobile pm) => pm.CheckLightLevels(true);
+        public static void OnLogin(PlayerMobile pm)
+        {
+            WorldTimeCommands.SendTo(pm.NetState);
+            pm.CheckLightLevels(true);
+        }
 
         public static int ComputeLevelFor(Mobile from)
         {
