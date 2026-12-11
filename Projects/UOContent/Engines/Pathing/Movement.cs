@@ -70,9 +70,12 @@ public class MovementImpl : IMovementImpl
         var itemsRight = _pools[3];
 
         var ignoreMovableImpassables = IgnoreMovableImpassables;
+        var playerSwimming = !m.CanSwim && m.Player && m.Alive && m.Body.IsHuman && !m.Mounted && !m.Flying &&
+            (Server.Movement.Movement.IsWetSupportAt(map, loc) || m.LandingJumpIsWet);
+        var canSwim = m.CanSwim || playerSwimming;
         var reqFlags = ImpassableSurface;
 
-        if (m.CanSwim)
+        if (canSwim)
         {
             reqFlags |= TileFlag.Wet;
         }
@@ -137,24 +140,24 @@ public class MovementImpl : IMovementImpl
             }
         }
 
-        GetStartZ(m, map, loc, itemsStart, out var startZ, out var startTop);
+        GetStartZ(m, map, loc, itemsStart, canSwim, playerSwimming, out var startZ, out var startTop);
 
-        var moveIsOk = Check(map, m, itemsForward, mobsForward, xForward, yForward, startTop, startZ, out newZ);
+        var moveIsOk = Check(map, m, itemsForward, mobsForward, xForward, yForward, startTop, startZ, canSwim, playerSwimming, out newZ);
 
         if (moveIsOk && checkDiagonals)
         {
             if (m.Player && m.AccessLevel < AccessLevel.GameMaster)
             {
-                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, out _) ||
-                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, out _))
+                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, canSwim, playerSwimming, out _) ||
+                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, canSwim, playerSwimming, out _))
                 {
                     moveIsOk = false;
                 }
             }
             else
             {
-                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, out _) &&
-                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, out _))
+                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, canSwim, playerSwimming, out _) &&
+                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, canSwim, playerSwimming, out _))
                 {
                     moveIsOk = false;
                 }
@@ -253,23 +256,29 @@ public class MovementImpl : IMovementImpl
         int y,
         int startTop,
         int startZ,
+        bool canSwim,
+        bool playerSwimming,
         out int newZ
     )
     {
         newZ = 0;
 
         var cantWalk = m.CantWalk;
-        var canSwim = m.CanSwim;
         var landTile = map.Tiles.GetLandTile(x, y);
         var flags = TileData.LandTable[landTile.ID & TileData.MaxLandValue].Flags;
         var impassable = (flags & TileFlag.Impassable) != 0;
 
         // Impassable + swim on water is ok, otherwise block if cannot walk or impassable
         var landBlocks = (cantWalk || impassable) && !(impassable && canSwim && (flags & TileFlag.Wet) != 0);
+        var wetSupportOverSeabed = playerSwimming && impassable && (flags & TileFlag.Wet) == 0;
 
         var considerLand = !landTile.Ignored;
 
         map.GetAverageZ(x, y, out var landZ, out var landCenter, out _);
+        if (playerSwimming && (flags & TileFlag.Wet) != 0)
+        {
+            landZ = landCenter = landTile.Z;
+        }
 
         var moveIsOk = false;
 
@@ -361,7 +370,8 @@ public class MovementImpl : IMovementImpl
 
             var landCheck = itemZ + Math.Min(itemData.Height, StepHeight);
 
-            if (considerLand && landCheck < landCenter && landCenter > ourZ && testTop > landZ)
+            if (!(wetSupportOverSeabed && itemData.Wet && ourZ >= landZ) &&
+                considerLand && landCheck < landCenter && landCenter > ourZ && testTop > landZ)
             {
                 continue;
             }
@@ -433,7 +443,8 @@ public class MovementImpl : IMovementImpl
 
             var landCheck = itemZ + Math.Min(itemData.Height, StepHeight);
 
-            if (considerLand && landCheck < landCenter && landCenter > ourZ && testTop > landZ)
+            if (!(wetSupportOverSeabed && itemData.Wet && ourZ >= landZ) &&
+                considerLand && landCheck < landCenter && landCenter > ourZ && testTop > landZ)
             {
                 continue;
             }
@@ -495,7 +506,7 @@ public class MovementImpl : IMovementImpl
     private static bool CanMoveOver(Mobile m, Mobile t) =>
         !t.Alive || !m.Alive || t.IsDeadBondedPet || m.IsDeadBondedPet || t.Hidden && t.AccessLevel > AccessLevel.Player;
 
-    private static void GetStartZ(Mobile m, Map map, Point3D loc, List<Item> itemList, out int zLow, out int zTop)
+    private static void GetStartZ(Mobile m, Map map, Point3D loc, List<Item> itemList, bool canSwim, bool playerSwimming, out int zLow, out int zTop)
     {
         int xCheck = loc.X, yCheck = loc.Y;
 
@@ -504,9 +515,13 @@ public class MovementImpl : IMovementImpl
         var impassable = (flags & TileFlag.Impassable) != 0;
 
         // Impassable + swim on water is ok, otherwise block if cannot walk or impassable
-        var landBlocks = (m.CantWalk || impassable) && !(impassable && m.CanSwim && (flags & TileFlag.Wet) != 0);
+        var landBlocks = (m.CantWalk || impassable) && !(impassable && canSwim && (flags & TileFlag.Wet) != 0);
 
         map.GetAverageZ(xCheck, yCheck, out var landZ, out var landCenter, out var landTop);
+        if (playerSwimming && (flags & TileFlag.Wet) != 0)
+        {
+            landZ = landCenter = landTop = landTile.Z;
+        }
 
         var considerLand = !landTile.Ignored;
 
@@ -528,7 +543,7 @@ public class MovementImpl : IMovementImpl
             var id = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
             var calcTop = tile.Z + id.CalcHeight;
 
-            if (isSet && calcTop < zCenter || loc.Z < calcTop || !id.Surface && !(m.CanSwim && id.Wet))
+            if (isSet && calcTop < zCenter || loc.Z < calcTop || !id.Surface && !(canSwim && id.Wet))
             {
                 continue;
             }
@@ -557,7 +572,7 @@ public class MovementImpl : IMovementImpl
             var id = item.ItemData;
             var calcTop = item.Z + id.CalcHeight;
 
-            if (isSet && calcTop < zCenter || loc.Z < calcTop || !id.Surface && !(m.CanSwim && id.Wet))
+            if (isSet && calcTop < zCenter || loc.Z < calcTop || !id.Surface && !(canSwim && id.Wet))
             {
                 continue;
             }

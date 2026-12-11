@@ -12,17 +12,20 @@ public readonly record struct TestLandTile(short Id, string Name, TileFlag Flags
 /// </summary>
 public static class TestTiles
 {
-    public const ushort Wall = 0x3000;
-    public const ushort Floor = 0x3001;
-    public const ushort Counter = 0x3002;
-    public const ushort Stair = 0x3003;
-    public const ushort Bridge = 0x3004;
-    public const ushort Roof = 0x3005;
-    public const ushort Door = 0x3006;
-    public const ushort Window = 0x3007;
-    public const ushort Water = 0x3008;
-    public const ushort Rock = 0x3009;
-    public const ushort Plain = 0x300A;
+    // The server also loads the production shapes catalog. Keep synthetic
+    // item IDs out of it so walls and floors use the test tile flags and heights.
+    public const ushort Wall = 0x3410;
+    public const ushort Floor = 0x3411;
+    public const ushort Counter = 0x3412;
+    public const ushort Stair = 0x3413;
+    public const ushort Bridge = 0x3414;
+    public const ushort Roof = 0x3415;
+    public const ushort Door = 0x3416;
+    public const ushort Window = 0x3417;
+    public const ushort Water = 0x3418;
+    public const ushort Rock = 0x3419;
+    public const ushort Plain = 0x341A;
+    public const ushort LowFence = 0x341B;
 
     public const short Grass = 0x3000;
     public const short RockLand = 0x3001;
@@ -43,7 +46,8 @@ public static class TestTiles
         new(Window, "test window", TileFlag.Window | TileFlag.Wall | TileFlag.Impassable, 20),
         new(Water, "test water", TileFlag.Wet | TileFlag.Impassable | TileFlag.Surface, 0),
         new(Rock, "test rock", TileFlag.Impassable, 20),
-        new(Plain, "test plain", TileFlag.None, 1)
+        new(Plain, "test plain", TileFlag.None, 1),
+        new(LowFence, "test low fence", TileFlag.Wall | TileFlag.Impassable, 4)
     ];
 
     public static IReadOnlyList<TestLandTile> Land { get; } =

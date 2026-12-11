@@ -51,7 +51,7 @@ namespace Uohd.Physics
     {
         public int Z, Height, Graphic;
         public bool Roof;
-        public bool Impassable, Surface, Bridge;
+        public bool Impassable, Surface, Bridge, Wet, Wall;
     }
 
     public interface ISphereTerrain
@@ -68,7 +68,7 @@ namespace Uohd.Physics
         int GetProjectileStatics(int x, int y, SphereStatic[] buffer);
     }
 
-    public static class SpherePhysics
+    public static partial class SpherePhysics
     {
         public const int TickMs = 50;
         public const long One = 90112;
@@ -151,12 +151,26 @@ namespace Uohd.Physics
         {
             public Uohd.World.ShapeGeometry Geometry;
             public Uohd.World.Shapes.Structure Wall;
-            public int X, Y, Z;
+            public int X, Y, Z, Graphic;
         }
         [System.ThreadStatic] private static RoofPlacement[] _roofPieces;
         [System.ThreadStatic] private static RoofPlacement[] _roofWalls;
         [System.ThreadStatic] private static Uohd.World.RoofJointCache _roofJoints;
         [System.ThreadStatic] private static Uohd.World.WallCourseJointCache _courseJoints;
+        [System.ThreadStatic] private static Uohd.World.GableFill _gableFill;
+        [System.ThreadStatic] private static System.Action<int, int, System.Collections.Generic.List<Uohd.World.FillPiece>> _fillRead;
+        [System.ThreadStatic] private static ISphereTerrain _fillTerrain;
+        [System.ThreadStatic] private static SphereStatic[] _fillStatics;
+
+        // The gable fill's neighbourhood reads: statics, and the land's height.
+        private static void ReadFill(int x, int y, System.Collections.Generic.List<Uohd.World.FillPiece> output)
+        {
+            int landZ; bool impassable;
+            if (_fillTerrain.GetLand(x, y, out landZ, out impassable)) { output.Add(new Uohd.World.FillPiece(Uohd.World.FillPiece.Land, x, y, landZ)); }
+            if (_fillStatics == null) { _fillStatics = new SphereStatic[64]; }
+            var count = ProjectileStatics(_fillTerrain, x, y, _fillStatics);
+            for (var i = 0; i < count; i++) { output.Add(new Uohd.World.FillPiece(_fillStatics[i].Graphic, x, y, _fillStatics[i].Z)); }
+        }
 
         private static void AddRoofPiece(ref RoofPlacement[] buffer, ref int count, RoofPlacement piece)
         {
@@ -394,7 +408,7 @@ namespace Uohd.Physics
         ///     interpolated between tile centers, or a walkable static surface that is no higher than
         ///     a step above zRef, whichever is higher.
         /// </summary>
-        public static long GroundAt(ISphereTerrain terrain, long x, long y, long zRef)
+        public static long GroundAt(ISphereTerrain terrain, long x, long y, long zRef, int? walkZ = null, int stepUpZ = StepUpZ)
         {
             var tx = (int)FloorDiv(x, One);
             var ty = (int)FloorDiv(y, One);
@@ -408,11 +422,11 @@ namespace Uohd.Physics
 
             var top = z00 + (z10 - z00) * fx / One;
             var bottom = z01 + (z11 - z01) * fx / One;
-            var ground = top + (bottom - top) * fy / One;
+            var ground = walkZ.HasValue ? ZToQ(walkZ.Value) : top + (bottom - top) * fy / One;
 
             var buffer = Statics;
             var count = terrain.GetStatics(TileOf(x), TileOf(y), buffer);
-            var stepLimit = zRef + ZToQ(StepUpZ);
+            var stepLimit = zRef + ZToQ(stepUpZ);
 
             for (var i = 0; i < count; i++)
             {
@@ -646,7 +660,7 @@ namespace Uohd.Physics
         // Reviewed roofs use their finite sloped geometry. The body is an axis-aligned box for
         // this query, matching the existing projectile radius/height collision envelope.
         private static bool ProjectileRoofBlocked(Uohd.World.ShapeGeometry geometry, int tx, int ty, int baseZ,
-            long fromX, long fromY, long fromZ, long x, long y, long z, long radius)
+            long fromX, long fromY, long fromZ, long x, long y, long z, long radius, long bodyHeight)
         {
             const int unit = Uohd.World.ShapeGeometry.Unit;
             var from = new Uohd.World.ShapePoint(
@@ -658,7 +672,7 @@ namespace Uohd.Physics
                 (int)FloorDiv((y - ty * One) * unit, FineUnit) + 11 * unit,
                 (int)FloorDiv(z * 70 * unit, One * 9) - baseZ * unit);
             int half = (int)(radius * unit / FineUnit);
-            int height = (int)(radius * 2 * 70 * unit / (One * 9));
+            int height = (int)(bodyHeight * 70 * unit / (One * 9));
             bool near = false;
             foreach (var part in geometry.Parts)
             {
@@ -674,8 +688,10 @@ namespace Uohd.Physics
 
         // A fine-cell sweep prevents fast indoor shots from skipping thin shape footprints.
         private static bool ProjectileBlocked(ISphereTerrain terrain, long fromX, long fromY, long fromZ,
-            long x, long y, long z, long radius)
+            long x, long y, long z, long radius, long height = 0, int? supportZ = null,
+            bool waterLanding = false, int? jumpStartZ = null)
         {
+            if (height == 0) height = radius * 2;
             if (_statics == null || _statics.Length < 256)
             {
                 _statics = new SphereStatic[256];
@@ -692,7 +708,12 @@ namespace Uohd.Physics
             var z11 = LandZAtTile(terrain, lx + 1, ly + 1, z);
             var north = z00 + (z10 - z00) * fx / One;
             var south = z01 + (z11 - z01) * fx / One;
-            if (z < north + (south - north) * fy / One)
+            long landHeight = north + (south - north) * fy / One;
+            if (supportZ is int support)
+            {
+                landHeight = System.Math.Min(landHeight, ZToQ(support));
+            }
+            if (z < landHeight)
             {
                 return true;
             }
@@ -720,10 +741,33 @@ namespace Uohd.Physics
                     for (var i = 0; i < count; i++)
                     {
                         var tile = _statics[i];
+                        if (waterLanding && tile.Wet && tile.Height == 0 && tile.Z <= supportZ.Value)
+                        {
+                            continue;
+                        }
                         var structure = Uohd.World.Shapes.GetStructure(tile.Graphic);
+                        bool jumpWall = jumpStartZ.HasValue && (structure == null ? tile.Wall && tile.Impassable :
+                            structure.Class == "wall" || structure.Class == "lowWall" || structure.Class == "opening");
+                        int wallHeight = jumpWall ? System.Math.Max(tile.Height, structure?.Top ?? 0) : 0;
+                        if (jumpWall && wallHeight == 0 && structure != null)
+                        {
+                            wallHeight = structure.ArtTop;
+                        }
+                        // Low fences can share the wall flag. Buried courses also use finite height
+                        // so a parapet on a supporting wall can be cleared from the upper floor.
+                        bool fullWall = jumpWall && (wallHeight == 0 ||
+                            (wallHeight >= CharacterJump.FootHeight || structure?.Class == "opening") &&
+                            tile.Z + wallHeight > jumpStartZ.GetValueOrDefault());
+                        if (fullWall && ownTile && z + height > ZToQ(tile.Z) &&
+                            Uohd.World.Shapes.Blocks(tile.Graphic,
+                                (int)FloorDiv(x - tx * One, FineUnit), (int)FloorDiv(y - ty * One, FineUnit),
+                                (int)(radius / FineUnit)))
+                        {
+                            return true;
+                        }
                         var doorGeometry = structure != null && structure.Class == "door" ? Uohd.World.Shapes.GetGeometry(tile.Graphic) : null;
                         bool measuredDoor = doorGeometry != null && doorGeometry.Detailed && doorGeometry.Parts.Length > 0;
-                        if (!(tile.Impassable || tile.Surface || tile.Roof || measuredDoor))
+                        if (!(tile.Impassable || tile.Surface || tile.Roof || measuredDoor || jumpWall))
                         {
                             continue;
                         }
@@ -731,7 +775,7 @@ namespace Uohd.Physics
                         var geometry = tile.Roof || tile.Surface ? Uohd.World.Shapes.GetGeometry(tile.Graphic) : null;
                         if (geometry != null && geometry.Detailed && geometry.Parts.Length > 0 && (tile.Roof || geometry.RoofPitch >= 0))
                         {
-                            if (ProjectileRoofBlocked(geometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                            if (ProjectileRoofBlocked(geometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius, height)) { return true; }
                             if (geometry.RoofPitch >= 0)
                                 AddRoofPiece(ref _roofPieces, ref roofs, new RoofPlacement { Geometry = geometry, X = tx, Y = ty, Z = tile.Z });
                             continue;
@@ -741,7 +785,7 @@ namespace Uohd.Physics
                         // Unsupported doors retain the original point-footprint path.
                         if (measuredDoor)
                         {
-                            if (ProjectileRoofBlocked(doorGeometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                            if (ProjectileRoofBlocked(doorGeometry, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius, height)) { return true; }
                             AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, Geometry = doorGeometry, X = tx, Y = ty, Z = tile.Z });
                             continue;
                         }
@@ -749,13 +793,27 @@ namespace Uohd.Physics
                         {
                             var wallGeometry = Uohd.World.Shapes.GetGeometry(tile.Graphic);
                             if (ownTile || wallGeometry != null && wallGeometry.Detailed)
-                                AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, Geometry = wallGeometry, X = tx, Y = ty, Z = tile.Z });
+                                AddRoofPiece(ref _roofWalls, ref walls, new RoofPlacement { Wall = structure, Geometry = wallGeometry, X = tx, Y = ty, Z = tile.Z, Graphic = tile.Graphic });
                         }
                         if (!ownTile) { continue; }
 
+                        if (jumpWall && !fullWall)
+                        {
+                            var barrier = Uohd.World.Shapes.GetGeometry(tile.Graphic);
+                            if (barrier != null && barrier.Detailed && barrier.Parts.Length > 0)
+                            {
+                                if (ProjectileRoofBlocked(barrier, tx, ty, tile.Z, fromX, fromY, fromZ, x, y, z, radius, height)) { return true; }
+                                continue;
+                            }
+                        }
+
                         var bottom = ZToQ(tile.Z);
-                        var top = ZToQ(tile.Z + System.Math.Max(1, tile.Bridge ? tile.Height / 2 : tile.Height));
-                        if (z >= top || z + radius * 2 <= bottom)
+                        int tileHeight = jumpWall ? wallHeight : tile.Bridge ? tile.Height / 2 : tile.Height;
+                        // A walkable deck can have zero tiledata height. Its top is the actual
+                        // takeoff and landing plane, so an artificial thickness would trap a jump.
+                        bool jumpSurface = jumpStartZ.HasValue && tile.Surface && !tile.Impassable && !tile.Roof && !jumpWall;
+                        var top = ZToQ(tile.Z + (jumpSurface ? tileHeight : System.Math.Max(1, tileHeight)));
+                        if (z >= top || z + height <= bottom)
                         {
                             continue;
                         }
@@ -779,7 +837,7 @@ namespace Uohd.Physics
                     var wall = _roofWalls[wi]; var roof = _roofPieces[ri];
                     var offset = new Uohd.World.ShapePoint((roof.X-wall.X)*22*unit, (roof.Y-wall.Y)*22*unit, (roof.Z-wall.Z)*unit);
                     var joint = _roofJoints.Get(wall.Wall, wall.Geometry, roof.Geometry, offset);
-                    if (joint != null && ProjectileRoofBlocked(joint, wall.X, wall.Y, wall.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                    if (joint != null && ProjectileRoofBlocked(joint, wall.X, wall.Y, wall.Z, fromX, fromY, fromZ, x, y, z, radius, height)) { return true; }
                 }
             }
             // Measured stacked courses share the same finite attachment volumes
@@ -794,8 +852,23 @@ namespace Uohd.Physics
                     var lower = _roofWalls[li]; var upper = _roofWalls[ui];
                     var offset = new Uohd.World.ShapePoint((upper.X-lower.X)*22*unit, (upper.Y-lower.Y)*22*unit, (upper.Z-lower.Z)*unit);
                     var joint = _courseJoints.Get(lower.Wall, lower.Geometry, upper.Wall, upper.Geometry, offset);
-                    if (joint != null && ProjectileRoofBlocked(joint, lower.X, lower.Y, lower.Z, fromX, fromY, fromZ, x, y, z, radius)) { return true; }
+                    if (joint != null && ProjectileRoofBlocked(joint, lower.X, lower.Y, lower.Z, fromX, fromY, fromZ, x, y, z, radius, height)) { return true; }
                 }
+            }
+            // Gable and eave fills: outer wall crowns closed up to the roof prisms over them
+            // (GableFill), the same solids the client draws and its 3D lighting stops light with.
+            if (roofs != 0 && walls != 0)
+            {
+                if (_gableFill == null) { _gableFill = new Uohd.World.GableFill(); _fillRead = ReadFill; }
+                _fillTerrain = terrain;
+                for (int wi = 0; wi < walls; wi++)
+                {
+                    var wall = _roofWalls[wi];
+                    if (!Uohd.World.GableFill.Fillable(wall.Wall)) { continue; }
+                    var fill = _gableFill.Get(new Uohd.World.FillPiece(wall.Graphic, wall.X, wall.Y, wall.Z), _fillRead);
+                    if (fill != null && ProjectileRoofBlocked(fill.Geometry, wall.X, wall.Y, wall.Z, fromX, fromY, fromZ, x, y, z, radius, height)) { _fillTerrain = null; return true; }
+                }
+                _fillTerrain = null;
             }
             return false;
         }

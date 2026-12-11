@@ -6,7 +6,7 @@ namespace Server.Physics;
 ///     Feeds the shared sphere physics land and static tiles from a map's files (no dynamic items or
 ///     multis), the same inputs the uohd client reads, so both simulations see the same terrain.
 /// </summary>
-public sealed class MapSphereTerrain : IProjectileTerrain
+public sealed class MapSphereTerrain : IJumpTerrain
 {
     private readonly Map _map;
 
@@ -35,6 +35,19 @@ public sealed class MapSphereTerrain : IProjectileTerrain
 
     public int GetStatics(int x, int y, SphereStatic[] buffer) => ReadStatics(x, y, buffer, false);
 
+    public bool TryGetJumpLandZ(int x, int y, out int z)
+    {
+        z = 0;
+        if (!InBounds(x, y))
+            return false;
+        var land = _map.Tiles.GetLandTile(x, y);
+        if (land.Ignored || (TileData.LandTable[land.ID & TileData.MaxLandValue].Flags &
+                (TileFlag.Impassable | TileFlag.Wet)) != 0)
+            return false;
+        z = _map.GetAverageZ(x, y);
+        return true;
+    }
+
     private int ReadStatics(int x, int y, SphereStatic[] buffer, bool multis)
     {
         if (!InBounds(x, y))
@@ -61,7 +74,9 @@ public sealed class MapSphereTerrain : IProjectileTerrain
                 Height = tile.Height,
                 Impassable = (flags & TileFlag.Impassable) != 0,
                 Surface = (flags & TileFlag.Surface) != 0,
-                Bridge = (flags & TileFlag.Bridge) != 0
+                Bridge = (flags & TileFlag.Bridge) != 0,
+                Wet = (flags & TileFlag.Wet) != 0,
+                Wall = (flags & TileFlag.Wall) != 0
             };
         }
 
@@ -85,7 +100,8 @@ public sealed class MapSphereTerrain : IProjectileTerrain
             var data = TileData.ItemTable[item.ItemID & TileData.MaxItemValue];
             buffer[count++] = new SphereStatic { Graphic = item.ItemID, Z = item.Z, Height = data.Height,
                 Impassable = (data.Flags & TileFlag.Impassable) != 0, Surface = (data.Flags & TileFlag.Surface) != 0,
-                Bridge = (data.Flags & TileFlag.Bridge) != 0, Roof = (data.Flags & TileFlag.Roof) != 0 };
+                Bridge = (data.Flags & TileFlag.Bridge) != 0, Roof = (data.Flags & TileFlag.Roof) != 0,
+                Wet = (data.Flags & TileFlag.Wet) != 0, Wall = (data.Flags & TileFlag.Wall) != 0 };
         }
 
         return count;

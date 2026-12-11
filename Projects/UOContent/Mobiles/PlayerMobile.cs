@@ -1743,6 +1743,8 @@ namespace Server.Mobiles
             return res;
         }
 
+        protected override bool AllowJump(Direction direction) => DesignContext == null;
+
         public override bool CheckMovement(Direction d, out int newZ)
         {
             var context = DesignContext;

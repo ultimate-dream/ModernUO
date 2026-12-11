@@ -4264,7 +4264,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             return (d & Direction.Mask) != (m_Direction & Direction.Mask) ? ComputeMovementSpeed(d) : CalcMoves.TurnDelay;
         }
 
-        var delay = ComputeMovementSpeed(d);
+        var delay = Player && Alive && Body.IsHuman && !Mounted && !Flying &&
+            Server.Movement.Movement.IsWetSupportAt(Map, Location)
+            ? Uohd.Movement.SwimPace.TileDuration((d & Direction.Running) != 0)
+            : ComputeMovementSpeed(d);
 
         return UsesFinePosition ? Math.Max(1, delay * FineStep / FineUnitsPerTile) : delay;
     }
@@ -4350,7 +4353,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
     public virtual bool CheckMovement(Direction d, out int newZ) => CalcMoves.CheckMovement(this, d, out newZ);
 
-    private bool CanMove(Direction d, Point3D oldLocation, out Point3D newLocation)
+    private bool CanMove(Direction d, Point3D oldLocation, out Point3D newLocation, Point3D? jumpDestination = null)
     {
         newLocation = oldLocation;
 
@@ -4366,18 +4369,25 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             return false;
         }
 
-        if (!CheckMovement(d, out var newZ))
-        {
-            return false;
-        }
-
         var oldX = oldLocation.m_X;
         var oldY = oldLocation.m_Y;
         var oldZ = oldLocation.m_Z;
-        var x = oldX;
-        var y = oldY;
-        CalcMoves.Offset(d, ref x, ref y);
-        newLocation = new Point3D(x, y, newZ);
+        if (jumpDestination is { } destination)
+        {
+            newLocation = destination;
+        }
+        else
+        {
+            if (!CheckMovement(d, out int stepZ))
+            {
+                return false;
+            }
+            var stepX = oldX;
+            var stepY = oldY;
+            CalcMoves.Offset(d, ref stepX, ref stepY);
+            newLocation = new Point3D(stepX, stepY, stepZ);
+        }
+        var (x, y, newZ) = (newLocation.X, newLocation.Y, newLocation.Z);
 
         Pushing = false;
 
@@ -4544,7 +4554,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
     public virtual bool Move(Direction d)
     {
-        if (Deleted)
+        var jumpLanding = _landingJump;
+        _landingJump = default;
+        bool landing = jumpLanding.Ticks != 0;
+        if (Deleted || _jumpInProgress && !landing)
         {
             return false;
         }
@@ -4560,21 +4573,32 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         Point3D newLocation;
 
         // Resolve the 16-way direction and keep the legacy Direction (fine / 2) in step with it.
-        var fineDir = GetRequestedFineDirection(d);
+        var fineDir = landing ? jumpLanding.Facing : GetRequestedFineDirection(d);
         d = (d & ~Direction.Mask) | (Direction)(fineDir >> 1);
 
         int newSubX = _subX, newSubY = _subY;
-        var stepped = FineFacing == fineDir;
+        var stepped = landing || FineFacing == fineDir;
 
         if (stepped)
         {
             // We are actually moving (not just a direction change)
-            ComputeFineStep(fineDir, out newSubX, out newSubY, out var tileDx, out var tileDy);
+            int tileDx, tileDy;
+            if (landing)
+            {
+                newSubX = jumpLanding.End.SubX;
+                newSubY = jumpLanding.End.SubY;
+                tileDx = jumpLanding.End.TileX - X;
+                tileDy = jumpLanding.End.TileY - Y;
+            }
+            else
+            {
+                ComputeFineStep(fineDir, out newSubX, out newSubY, out tileDx, out tileDy);
+            }
 
             // At every fine point the step passes, the body's disc must be clear of footprints and of
             // neighbouring tiles an impassable item fills, or for a body already too close, less deep
             // than where it started.
-            if (UsesFinePosition && !CalcMoves.CanSweepFine(
+            if (!landing && UsesFinePosition && !CalcMoves.CanSweepFine(
                     m_Map,
                     oldLocation,
                     _subX,
@@ -4587,7 +4611,17 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 return false;
             }
 
-            if (tileDx == 0 && tileDy == 0)
+            if (landing)
+            {
+                var end = jumpLanding.End;
+                var landingDirection = tileDx == 0 && tileDy == 0
+                    ? d : GetDirectionFromDelta(tileDx, tileDy) | (d & Direction.Running);
+                if (!CanMove(landingDirection, oldLocation, out newLocation, new Point3D(end.TileX, end.TileY, end.Z)))
+                {
+                    return false;
+                }
+            }
+            else if (tileDx == 0 && tileDy == 0)
             {
                 if (!CanFineStepInTile(d))
                 {
@@ -4632,7 +4666,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             newLocation = oldLocation;
         }
 
-        if (m_NetState != null)
+        if (m_NetState != null && !landing)
         {
             var cost = GetMoveDelay(d);
             var now = Core.TickCount;
@@ -4672,7 +4706,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
         // The ack carries the sub-position after the step, which the client checks against its
         // prediction (a mismatch makes it resync), so it goes out only once that is stored.
-        m_NetState?.SendMovementAck(m_NetState.Sequence, this);
+        if (!landing)
+        {
+            m_NetState?.SendMovementAck(m_NetState.Sequence, this);
+        }
 
         if (m_Map != null)
         {
@@ -4950,6 +4987,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     /// </summary>
     public virtual void OnDelete()
     {
+        CancelJumpTimer();
         Spawner?.Remove(this);
         Spawner = null;
     }

@@ -13,8 +13,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>. *
  *************************************************************************/
 
+using System;
 using System.IO;
 using System.Runtime.CompilerServices;
+using Server.Collections;
+using Server.Items;
 using Uohd.World;
 
 namespace Server.Movement;
@@ -36,6 +39,139 @@ public static class Movement
     }
 
     public static void ClearFineTarget() => _hasFineTarget = false;
+
+    public static bool TryGetWetSupportZ(Map map, int x, int y, int nearZ, out int wetZ)
+    {
+        wetZ = 0;
+        if (map == null || map == Map.Internal || x < 0 || y < 0 || x >= map.Width || y >= map.Height)
+        {
+            return false;
+        }
+
+        var found = false;
+        var bestDistance = int.MaxValue;
+        var land = map.Tiles.GetLandTile(x, y);
+        var landFlags = TileData.LandTable[land.ID & TileData.MaxLandValue].Flags;
+        if (!land.Ignored && (landFlags & TileFlag.Wet) != 0)
+        {
+            var landZ = land.Z;
+            if (!HasDrySupportAt(map, x, y, landZ))
+            {
+                wetZ = landZ;
+                bestDistance = Math.Abs(landZ - nearZ);
+                found = true;
+            }
+        }
+
+        foreach (var tile in map.Tiles.GetStaticAndMultiTiles(x, y))
+        {
+            var data = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
+            if (!data.Wet)
+            {
+                continue;
+            }
+
+            var supportZ = tile.Z + data.CalcHeight;
+            if (HasDrySupportAt(map, x, y, supportZ))
+            {
+                continue;
+            }
+
+            var distance = Math.Abs(supportZ - nearZ);
+            if (!found || distance < bestDistance)
+            {
+                wetZ = supportZ;
+                bestDistance = distance;
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    public static bool IsWetSupportAt(Map map, Point3D loc) =>
+        TryGetWetSupportZ(map, loc.X, loc.Y, loc.Z, out var wetZ) && wetZ == loc.Z;
+
+    public static bool CanFitWetLanding(Map map, int x, int y, int z, int height)
+    {
+        if (!TryGetWetSupportZ(map, x, y, z, out var wetZ) || wetZ != z)
+        {
+            return false;
+        }
+
+        var land = map.Tiles.GetLandTile(x, y);
+        map.GetAverageZ(x, y, out var lowZ, out _, out _);
+        if ((TileData.LandTable[land.ID & TileData.MaxLandValue].Flags & TileFlag.Impassable) != 0 && z < lowZ)
+        {
+            return false;
+        }
+
+        foreach (var tile in map.Tiles.GetStaticAndMultiTiles(x, y))
+        {
+            var id = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
+            if ((id.Surface || id.Impassable) && tile.Z + id.CalcHeight > z && z + height > tile.Z)
+            {
+                return false;
+            }
+        }
+
+        var sector = map.GetSector(x, y);
+        foreach (var item in sector.Items)
+        {
+            if (item is BaseMulti || item.ItemID > TileData.MaxItemValue || !item.AtWorldPoint(x, y))
+            {
+                continue;
+            }
+
+            var id = item.ItemData;
+            if ((id.Surface || id.Impassable || item.BlocksFit) && item.Z + id.CalcHeight > z && z + height > item.Z)
+            {
+                return false;
+            }
+        }
+
+        foreach (var mobile in sector.Mobiles)
+        {
+            if (mobile.Location.m_X == x && mobile.Location.m_Y == y &&
+                (mobile.AccessLevel == AccessLevel.Player || !mobile.Hidden) && mobile.Z + 16 > z && z + height > mobile.Z)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasDrySupportAt(Map map, int x, int y, int z)
+    {
+        var land = map.Tiles.GetLandTile(x, y);
+        var landFlags = TileData.LandTable[land.ID & TileData.MaxLandValue].Flags;
+        if (!land.Ignored && (landFlags & (TileFlag.Wet | TileFlag.Impassable)) == 0 && map.GetAverageZ(x, y) == z)
+        {
+            return true;
+        }
+
+        foreach (var tile in map.Tiles.GetStaticAndMultiTiles(x, y))
+        {
+            var data = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
+            if (data.Surface && !data.Impassable && !data.Wet && tile.Z + data.CalcHeight == z)
+            {
+                return true;
+            }
+        }
+
+        foreach (var item in map.GetItemsAt(x, y))
+        {
+            var data = item.ItemData;
+            if (item.Visible && item.Parent == null && item is not BaseMulti && item.ItemID <= TileData.MaxItemValue &&
+                data.Surface && !data.Impassable && !data.Wet && item.Z + data.CalcHeight == z)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     ///     Whether impassable item <paramref name="itemId" /> on tile (x, y) blocks the step being
