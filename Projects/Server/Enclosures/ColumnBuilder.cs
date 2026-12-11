@@ -14,24 +14,29 @@ namespace Uohd.Enclosures
                 if (p.SubX != 0 || p.SubY != 0 || p.Shape != null && (p.Shape.Apertures.Length != 0 || p.Shape.Geometry != null&&!UniformSurface(p.Shape))) { uniform = false; break; }
                 if (p.Shape != null && p.Shape.Footprint != null) { foreach (uint row in p.Shape.Footprint) { if (row != 0x3FFFFF) { uniform = false; break; } } }
             }
+            var scratch = new Scratch();
             if (uniform)
             {
-                var pieces = new List<ColumnInterval>();
+                var pieces = scratch.Pieces;
                 if (input.Land.HasValue) { int top=input.Land.Value.NorthWest; pieces.Add(new ColumnInterval(GroundBottom(input,top),top,IntervalKind.Solid,false,true)); }
                 var roofList = new List<RoofSurface>();
                 var slabList = new List<RoofSurface>();
                 foreach (var p in input.Pieces)
                 {
-                    Add(pieces,p,0,0);
+                    Add(pieces,p,0,0,scratch.Spans);
                     var surface=new RoofSurface {Z=p.Z,Top=p.Top,Graphic=p.Graphic};
                     bool roof=p.Roof||p.Shape!=null&&p.Shape.Class==PieceClass.Roof;
                     if(roof) { roofList.Add(surface); }
                     if(roof||p.Surface||p.Shape!=null&&p.Shape.Class==PieceClass.Floor) { slabList.Add(surface); }
                 }
-                var region = Profile(pieces); region.X1=N; region.Y1=N;
+                Profile(scratch);
+                var region = Region(scratch.Intervals.ToArray(), scratch.Air.ToArray()); region.X1=N; region.Y1=N;
                 return new EnclosureColumn { X=input.X,Y=input.Y,Land=input.Land,Regions=new[] { region },Roofs=roofList.ToArray(),Slabs=slabList.ToArray(),Walls=WallsOf(input) };
             }
-            var cells = new CellRegion[N * N];
+            // Most of a tile's 22 x 22 cells share a few profiles (a wall's thickness, the floor
+            // beside it), so each cell records which distinct profile it has, and only the
+            // rectangles' first cells get a region of their own, as before.
+            var cells = new int[N * N];
             var roofs = new List<RoofSurface>();
             var slabs = new List<RoofSurface>();
             foreach (var p in input.Pieces)
@@ -45,11 +50,12 @@ namespace Uohd.Enclosures
             {
                 for (int x = 0; x < N; x++)
                 {
-                    var pieces = new List<ColumnInterval>();
+                    var pieces = scratch.Pieces; pieces.Clear();
                     if (input.Land.HasValue)
                     { int top=input.Land.Value.HeightAt(x + 0.5, y + 0.5); pieces.Add(new ColumnInterval(GroundBottom(input,top), top, IntervalKind.Solid,false,true)); }
-                    foreach (var p in input.Pieces) { Add(pieces, p, x, y); }
-                    cells[y * N + x] = Profile(pieces);
+                    foreach (var p in input.Pieces) { Add(pieces, p, x, y, scratch.Spans); }
+                    Profile(scratch);
+                    cells[y * N + x] = scratch.Distinct();
                 }
             }
             // Rectangles preserve every footprint cell while keeping ordinary floors one node.
@@ -60,19 +66,20 @@ namespace Uohd.Enclosures
                 for (int x = 0; x < N; x++)
                 {
                     if (used[y * N + x]) { continue; }
-                    var r = cells[y * N + x];
+                    int r = cells[y * N + x];
                     int x1 = x + 1, y1 = y + 1;
-                    while (x1 < N && !used[y * N + x1] && Same(r, cells[y * N + x1])) { x1++; }
+                    while (x1 < N && !used[y * N + x1] && r == cells[y * N + x1]) { x1++; }
                     bool extend = true;
                     while (y1 < N && extend)
                     {
                         for (int xx = x; xx < x1; xx++)
-                        { if (used[y1 * N + xx] || !Same(r, cells[y1 * N + xx])) { extend = false; break; } }
+                        { if (used[y1 * N + xx] || r != cells[y1 * N + xx]) { extend = false; break; } }
                         if (extend) { y1++; }
                     }
-                    r.X0 = x; r.Y0 = y; r.X1 = x1; r.Y1 = y1;
+                    var region = Region(scratch.IntervalsOf[r], scratch.AirOf[r]);
+                    region.X0 = x; region.Y0 = y; region.X1 = x1; region.Y1 = y1;
                     for (int yy = y; yy < y1; yy++) { for (int xx = x; xx < x1; xx++) { used[yy * N + xx] = true; } }
-                    regions.Add(r);
+                    regions.Add(region);
                 }
             }
             return new EnclosureColumn { X = input.X, Y = input.Y, Land = input.Land, Regions = regions.ToArray(), Roofs = roofs.ToArray(),Slabs=slabs.ToArray(),Walls=WallsOf(input) };
@@ -118,7 +125,7 @@ namespace Uohd.Enclosures
             return false;
         }
 
-        private static void Add(List<ColumnInterval> list, StructuralPiece p, int x, int y)
+        private static void Add(List<ColumnInterval> list, StructuralPiece p, int x, int y, List<Uohd.World.ShapeColumnSpan> spans)
         {
             var s = p.Shape;
             if (p.Open && (p.Door || s != null && s.Class == PieceClass.Door)) { return; }
@@ -127,7 +134,7 @@ namespace Uohd.Enclosures
             x -= p.SubX; y -= p.SubY;
             if(s!=null && s.Geometry!=null)
             {
-                var spans=new List<Uohd.World.ShapeColumnSpan>();
+                spans.Clear();
                 s.Geometry.AppendColumn(x,y,spans);
                 foreach(var span in spans)
                 {
@@ -239,12 +246,96 @@ namespace Uohd.Enclosures
             return result.ToArray();
         }
 
-        private static CellRegion Profile(List<ColumnInterval> pieces)
+        private struct AirShape { public int Floor, Cap; public bool Supported; }
+
+        // One Build's working lists, reused for each of its cells (the baker builds columns on
+        // several threads, so they are not static), and the distinct cell profiles seen so far.
+        private sealed class Scratch
         {
-            var cuts = new SortedSet<int> { EnclosureConstants.Below, EnclosureConstants.Sky };
-            foreach (var p in pieces) { cuts.Add(p.Bottom); cuts.Add(p.Top); }
-            var zs = new List<int>(cuts);
-            var intervals = new List<ColumnInterval>();
+            public readonly List<ColumnInterval> Pieces = new List<ColumnInterval>(), Intervals = new List<ColumnInterval>();
+            public readonly List<Uohd.World.ShapeColumnSpan> Spans = new List<Uohd.World.ShapeColumnSpan>();
+            public readonly List<int> Cuts = new List<int>();
+            public readonly List<AirShape> Air = new List<AirShape>();
+            public readonly List<ColumnInterval[]> IntervalsOf = new List<ColumnInterval[]>();
+            public readonly List<AirShape[]> AirOf = new List<AirShape[]>();
+            // Profile hash -> the latest distinct profile with it; NextSameHash chains the earlier ones.
+            private readonly Dictionary<ulong, int> _byHash = new Dictionary<ulong, int>();
+            private readonly List<int> _nextSameHash = new List<int>();
+
+            // The index of the profile just computed among the distinct ones, adding it if new.
+            // Equal intervals and air are what the region merge compares. (On sloped land nearly
+            // every cell differs, so this is a hash lookup, not a scan.)
+            public int Distinct()
+            {
+                ulong hash = Hash();
+                int head;
+                bool known = _byHash.TryGetValue(hash, out head);
+                for (int i = known ? head : -1; i >= 0; i = _nextSameHash[i])
+                {
+                    if (SameProfile(IntervalsOf[i], AirOf[i])) { return i; }
+                }
+                IntervalsOf.Add(Intervals.ToArray()); AirOf.Add(Air.ToArray());
+                _nextSameHash.Add(known ? head : -1);
+                _byHash[hash] = IntervalsOf.Count - 1;
+                return IntervalsOf.Count - 1;
+            }
+
+            private ulong Hash()
+            {
+                unchecked
+                {
+                    ulong hash = 14695981039346656037UL;
+                    foreach (var a in Intervals)
+                    {
+                        hash = (hash ^ (uint)a.Bottom) * 1099511628211UL; hash = (hash ^ (uint)a.Top) * 1099511628211UL;
+                        hash = (hash ^ (uint)((int)a.Kind << 2 | (a.Passable ? 2 : 0) | (a.Support ? 1 : 0))) * 1099511628211UL;
+                    }
+                    foreach (var a in Air)
+                    {
+                        hash = (hash ^ (uint)a.Floor) * 1099511628211UL; hash = (hash ^ (uint)a.Cap) * 1099511628211UL;
+                        hash = (hash ^ (a.Supported ? 1UL : 0UL)) * 1099511628211UL;
+                    }
+                    return hash;
+                }
+            }
+
+            private bool SameProfile(ColumnInterval[] intervals, AirShape[] air)
+            {
+                if (intervals.Length != Intervals.Count || air.Length != Air.Count) { return false; }
+                for (int i = 0; i < air.Length; i++)
+                {
+                    var a = air[i]; var b = Air[i];
+                    if (a.Floor != b.Floor || a.Cap != b.Cap || a.Supported != b.Supported) { return false; }
+                }
+                for (int i = 0; i < intervals.Length; i++)
+                {
+                    var a = intervals[i]; var b = Intervals[i];
+                    if (a.Bottom != b.Bottom || a.Top != b.Top || a.Kind != b.Kind || a.Passable != b.Passable || a.Support != b.Support) { return false; }
+                }
+                return true;
+            }
+        }
+
+        // A region of its own: callers fill in each air span's volume, so regions never share them.
+        private static CellRegion Region(ColumnInterval[] intervals, AirShape[] air)
+        {
+            var region = new CellRegion { Intervals = (ColumnInterval[])intervals.Clone(), Air = new AirSpan[air.Length] };
+            for (int i = 0; i < air.Length; i++) { region.Air[i] = new AirSpan { Floor = air[i].Floor, Cap = air[i].Cap, Supported = air[i].Supported }; }
+            return region;
+        }
+
+        // The vertical profile of scratch.Pieces into scratch.Intervals and scratch.Air.
+        private static void Profile(Scratch scratch)
+        {
+            var pieces = scratch.Pieces;
+            var zs = scratch.Cuts; zs.Clear();
+            zs.Add(EnclosureConstants.Below); zs.Add(EnclosureConstants.Sky);
+            foreach (var p in pieces) { zs.Add(p.Bottom); zs.Add(p.Top); }
+            zs.Sort();
+            int distinct = 0;
+            for (int i = 0; i < zs.Count; i++) { if (i == 0 || zs[i] != zs[distinct - 1]) { zs[distinct++] = zs[i]; } }
+            zs.RemoveRange(distinct, zs.Count - distinct);
+            var intervals = scratch.Intervals; intervals.Clear();
             for (int i = 0; i < zs.Count - 1; i++)
             {
                 int lo = zs[i], hi = zs[i + 1];
@@ -265,31 +356,20 @@ namespace Uohd.Enclosures
                 { var last = intervals[intervals.Count - 1]; last.Top = hi; intervals[intervals.Count - 1] = last; }
                 else { intervals.Add(new ColumnInterval(lo, hi, kind, passable)); }
             }
-            bool Supported(int height)
-            { foreach(var piece in pieces) if(piece.Support && piece.Top==height) return true; return false; }
-            var air = new List<AirSpan>();
+            var air = scratch.Air; air.Clear();
             int start = EnclosureConstants.Below;
             bool open = false;
             foreach (var p in intervals)
             {
                 if (p.Kind != IntervalKind.Solid && p.Kind != IntervalKind.LowWall)
                 { if (!open) { start = p.Bottom; open = true; } }
-                else if (open) { air.Add(new AirSpan { Floor = start, Cap = p.Bottom, Supported=Supported(start) }); open = false; }
+                else if (open) { air.Add(new AirShape { Floor = start, Cap = p.Bottom, Supported = Supported(pieces, start) }); open = false; }
             }
-            if (open) { air.Add(new AirSpan { Floor = start, Cap = EnclosureConstants.Sky, Supported=Supported(start) }); }
-            return new CellRegion { Intervals = intervals.ToArray(), Air = air.ToArray() };
+            if (open) { air.Add(new AirShape { Floor = start, Cap = EnclosureConstants.Sky, Supported = Supported(pieces, start) }); }
         }
+
+        private static bool Supported(List<ColumnInterval> pieces, int height)
+        { foreach (var piece in pieces) { if (piece.Support && piece.Top == height) { return true; } } return false; }
         private static int Rank(IntervalKind k) { return k == IntervalKind.Solid ? 4 : k == IntervalKind.LowWall ? 3 : k == IntervalKind.SeeThrough ? 2 : k == IntervalKind.Opening ? 1 : 0; }
-        private static bool Same(CellRegion a, CellRegion b)
-        {
-            if (a.Intervals.Length != b.Intervals.Length || a.Air.Length != b.Air.Length) { return false; }
-            for(int i=0;i<a.Air.Length;i++) if(a.Air[i].Supported!=b.Air[i].Supported) return false;
-            for (int i = 0; i < a.Intervals.Length; i++)
-            {
-                var x = a.Intervals[i]; var y = b.Intervals[i];
-                if (x.Bottom != y.Bottom || x.Top != y.Top || x.Kind != y.Kind || x.Passable != y.Passable) { return false; }
-            }
-            return true;
-        }
     }
 }

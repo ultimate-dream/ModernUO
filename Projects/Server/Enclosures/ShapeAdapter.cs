@@ -5,17 +5,41 @@ namespace Uohd.Enclosures
 {
     public static class ShapeAdapter
     {
-        public static StructuralShape GetDetailed(int graphic)
+        // Get and GetDetailed are asked for the same few hundred graphics over and over (room
+        // peeling, column builds, wall fills), so each graphic's shape is built once. A cached
+        // shape stays valid while Shapes still holds the same structure and geometry objects for
+        // that graphic; Shapes.Load replaces them, so a reload builds it again. The returned
+        // shape is shared: treat it as read-only (GetLegacy still returns a fresh copy).
+        private sealed class Cached
         {
-            var shape=GetLegacy(graphic);
-            if(shape!=null) { shape.Geometry=Shapes.GetGeometry(graphic); }
-            return shape;
+            public readonly Shapes.Structure Source;
+            public readonly ShapeGeometry Geometry;
+            public readonly StructuralShape Shape;
+            public Cached(Shapes.Structure source, ShapeGeometry geometry, StructuralShape shape) { Source = source; Geometry = geometry; Shape = shape; }
         }
+        private const int CachedGraphics = 0x10000;
+        private static readonly Cached[] _primary = new Cached[CachedGraphics], _detailed = new Cached[CachedGraphics];
 
-        public static StructuralShape Get(int graphic)
+        public static StructuralShape GetDetailed(int graphic) { return Lookup(_detailed, graphic, false); }
+
+        public static StructuralShape Get(int graphic) { return Lookup(_primary, graphic, true); }
+
+        private static StructuralShape Lookup(Cached[] cache, int graphic, bool primary)
         {
-            var shape=GetDetailed(graphic);
-            if(shape!=null) { shape.GameplaySurface=shape.Class==PieceClass.Floor||shape.Class==PieceClass.Roof; }
+            var source = Shapes.GetStructure(graphic);
+            if (source == null) { return null; }
+            var geometry = Shapes.GetGeometry(graphic);
+            bool cacheable = graphic >= 0 && graphic < CachedGraphics;
+            if (cacheable)
+            {
+                var hit = cache[graphic];
+                if (hit != null && ReferenceEquals(hit.Source, source) && ReferenceEquals(hit.Geometry, geometry)) { return hit.Shape; }
+            }
+            var shape = GetLegacy(graphic);
+            shape.Geometry = geometry;
+            if (primary) { shape.GameplaySurface = shape.Class == PieceClass.Floor || shape.Class == PieceClass.Roof; }
+            // Racing threads build equal shapes; whichever reference lands is kept.
+            if (cacheable) { cache[graphic] = new Cached(source, geometry, shape); }
             return shape;
         }
 
