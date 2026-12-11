@@ -14,6 +14,7 @@
  *************************************************************************/
 
 using System.Buffers;
+using Uohd.Movement;
 
 namespace Server.Network;
 
@@ -96,7 +97,7 @@ public static class IncomingMovementPackets
         int fineStep = reader.ReadByte(); // sub-tile units to move, 1..Mobile.FineUnitsPerTile
         int fineDir = reader.ReadByte();  // 16-way direction, 0..15; dir's legacy direction is fineDir / 2
 
-        if (fineStep is < 1 or > Mobile.FineUnitsPerTile || fineDir >= Mobile.FineFacingCount)
+        if (!MovementPolicyWire.AllowsStep(from.AllowsSubTileMovement, fineStep, fineDir))
         {
             state.SendMovementRej(seq, from);
             state.ResetMovementState();

@@ -15,6 +15,7 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using Uohd.Movement;
 
 namespace Server.Network;
 
@@ -37,6 +38,20 @@ public static class OutgoingMovementPackets
     // uohd: 5 bytes, adding the server's sub-position after the step (see PROTOCOL.md), so the
     // client corrects any drift in its prediction.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void SendUohdMovementOffer(this NetState ns, bool subTileEnabled)
+    {
+        ns.Send(stackalloc byte[]
+        {
+            MovementPolicyWire.PacketId, 0, MovementPolicyWire.PacketLength, 0,
+            MovementPolicyWire.FramingCommand, MovementPolicyWire.FramingVersion
+        });
+        ns.Send(stackalloc byte[]
+        {
+            MovementPolicyWire.PacketId, 0, MovementPolicyWire.PacketLength, 0,
+            MovementPolicyWire.PolicyCommand, MovementPolicyWire.Encode(subTileEnabled)
+        });
+    }
+
     public static void SendMovementAck(this NetState ns, int seq, Mobile m) =>
         ns?.Send(stackalloc byte[] { 0x22, (byte)seq, (byte)Notoriety.Compute(m, m), (byte)(sbyte)m.SubX, (byte)(sbyte)m.SubY });
 

@@ -7,6 +7,16 @@ namespace Server.Tests.Network;
 public class MovementPacketTests
 {
     [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void UohdMovementOfferKeepsFramingAndPolicySeparate(bool enabled, byte flags)
+    {
+        using var state = PacketTestUtilities.CreateTestNetState();
+        state.SendUohdMovementOffer(enabled);
+        AssertThat.Equal(state.SendBuffer.GetReadSpan(), [0xBF, 0, 6, 0, 0x85, 1, 0xBF, 0, 6, 0, 0x86, flags]);
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]

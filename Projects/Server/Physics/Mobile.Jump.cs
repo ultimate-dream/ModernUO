@@ -132,6 +132,13 @@ namespace Server
         private bool TryPlanLandableJump(Map map, MapSphereTerrain terrain, JumpPoint start, int dx, int dy,
             byte facing, int movementBeatMs, bool mounted, bool running, out CharacterJump jump)
         {
+            if (!AllowsSubTileMovement)
+            {
+                // Round toward takeoff so the centered landing stays within the jump's reach.
+                dx = dx / FineUnitsPerTile * FineUnitsPerTile;
+                dy = dy / FineUnitsPerTile * FineUnitsPerTile;
+            }
+
             var target = new JumpPoint(start.X + dx, start.Y + dy, start.Z);
             int? waterZ = null;
             if ((dx != 0 || dy != 0) &&

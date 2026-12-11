@@ -46,6 +46,62 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         return player;
     }
 
+    [Fact]
+    public void EnabledPolicyAcceptsOddFacingAndFractionalSteps()
+    {
+        _rider.Direction = Direction.East;
+        IncomingMovementPackets.MovementReq(_riderState, new SpanReader([(byte)Direction.East, 0, 0, 0, 0, 0, 6, 5]));
+        Assert.Equal(5, _rider.FineFacing);
+        Assert.Equal(StartX, _rider.X);
+        Assert.Equal(0, _rider.SubX);
+        Assert.Equal(0x22, _riderState.SendBuffer.GetReadSpan()[^5]);
+
+        IncomingMovementPackets.MovementReq(_riderState, new SpanReader([(byte)Direction.East, 1, 0, 0, 0, 0, 6, 5]));
+        Assert.Equal(StartX, _rider.X);
+        Assert.Equal(StartY, _rider.Y);
+        Assert.Equal(6, _rider.SubX);
+        Assert.Equal(3, _rider.SubY);
+        Assert.Equal(0x22, _riderState.SendBuffer.GetReadSpan()[^5]);
+    }
+
+    [Fact]
+    public void WholeTilePolicyRejectsFractionalStepsAndKeepsJumpLandingsCentered()
+    {
+        const string setting = "movement.subTileEnabled";
+        bool previous = Server.Movement.Movement.SubTileEnabled;
+        ServerConfiguration.SetSetting(setting, false);
+        Server.Movement.Movement.Configure();
+        try
+        {
+            _rider.Direction = Direction.East;
+            IncomingMovementPackets.MovementReq(_riderState, new SpanReader([(byte)Direction.East, 0, 0, 0, 0, 0, 11, 4]));
+            Assert.Equal(StartX, _rider.X);
+            Assert.Equal(0x21, _riderState.SendBuffer.GetReadSpan()[^11]);
+
+            IncomingMovementPackets.MovementReq(_riderState, new SpanReader([(byte)Direction.East, 0, 0, 0, 0, 0, 22, 5]));
+            Assert.Equal(StartX, _rider.X);
+            Assert.Equal(4, _rider.FineFacing);
+            Assert.Equal(0x21, _riderState.SendBuffer.GetReadSpan()[^11]);
+
+            IncomingMovementPackets.MovementReq(_riderState, new SpanReader([(byte)Direction.East, 0, 0, 0, 0, 0, 22, 4]));
+            Assert.Equal(StartX + 1, _rider.X);
+            Assert.Equal(0, _rider.SubX);
+            Assert.Equal(0, _rider.SubY);
+
+            Request(JumpWire.Request(true));
+            var jump = ReadOwnerJump();
+            Assert.True(jump.ValidPlayback);
+            Assert.Equal(jump.Start.TileX + 1, jump.End.TileX);
+            Assert.Equal(0, jump.End.SubX);
+            Assert.Equal(0, jump.End.SubY);
+        }
+        finally
+        {
+            ServerConfiguration.SetSetting(setting, previous);
+            Server.Movement.Movement.Configure();
+        }
+    }
+
     private void MountHorse(int body, int itemId)
     {
         var horse = _world.Track(new Horse { Body = body, ItemID = itemId });

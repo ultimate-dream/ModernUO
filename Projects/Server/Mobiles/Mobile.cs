@@ -4164,6 +4164,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         Math.Clamp((int)Math.Round((sub16 - 8) * FineUnitsPerTile / 16.0), FineMin, FineMax);
 
     public virtual bool UsesFinePosition => true;
+    public bool AllowsSubTileMovement => !Player || CalcMoves.SubTileEnabled;
 
     /// <summary>
     ///     16-way facing, kept consistent with Direction: when anything changes Direction without a
@@ -4174,7 +4175,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         get
         {
             var dir = (int)(m_Direction & Direction.Mask);
-            return _fineFacing >> 1 == dir ? _fineFacing : dir * 2;
+            return AllowsSubTileMovement && _fineFacing >> 1 == dir ? _fineFacing : dir * 2;
         }
     }
 
@@ -4190,10 +4191,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     }
 
     // Sub-tile distance (1..FineUnitsPerTile) of the Move() in progress; full tile otherwise.
-    private int FineStep => _fineStepRequest > 0 ? _fineStepRequest : FineUnitsPerTile;
+    private int FineStep => AllowsSubTileMovement && _fineStepRequest > 0 ? _fineStepRequest : FineUnitsPerTile;
 
     private int GetRequestedFineDirection(Direction d) =>
-        _fineDirectionRequest >= 0 ? _fineDirectionRequest : (int)(d & Direction.Mask) * 2;
+        AllowsSubTileMovement && _fineDirectionRequest >= 0 ? _fineDirectionRequest : (int)(d & Direction.Mask) * 2;
 
     public void ResetSubPosition()
     {
@@ -4571,6 +4572,11 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
         var oldLocation = m_Location;
         Point3D newLocation;
+
+        if (!AllowsSubTileMovement)
+        {
+            ResetSubPosition();
+        }
 
         // Resolve the 16-way direction and keep the legacy Direction (fine / 2) in step with it.
         var fineDir = landing ? jumpLanding.Facing : GetRequestedFineDirection(d);

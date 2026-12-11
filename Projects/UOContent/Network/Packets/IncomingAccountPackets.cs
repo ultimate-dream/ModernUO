@@ -298,6 +298,11 @@ public static class IncomingAccountPackets
 
     public static void DoLogin(this NetState state, Mobile m)
     {
+        if (!m.AllowsSubTileMovement)
+        {
+            m.ResetSubPosition();
+        }
+
         state.SendLoginConfirmation(m);
 
         state.SendMapChange(m.Map);
@@ -483,7 +488,7 @@ public static class IncomingAccountPackets
 
             state.SendSupportedFeature();
             // Use a standard extended packet so clients can select framing before entering the world.
-            state.Send(stackalloc byte[] { 0xBF, 0, 6, 0, 0x85, 1 });
+            state.SendUohdMovementOffer(Server.Movement.Movement.SubTileEnabled);
             state.SendCharacterList();
         }
         else
