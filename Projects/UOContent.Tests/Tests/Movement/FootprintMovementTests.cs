@@ -86,13 +86,13 @@ public class FootprintMovementTests : IDisposable
     public void FootprintsAreLoaded()
     {
         Assert.True(Shapes.HasFootprint(SouthEdgeWall));
-        // Signed sub-positions: the wall's strip is the tile's last rows (+7..+10).
+        // Signed sub-positions: the wall's strip is the tile's last three rows (+8..+10).
         Assert.True(Shapes.Blocks(SouthEdgeWall, 0, 10, 1));
         Assert.False(Shapes.Blocks(SouthEdgeWall, 0, -6, 1));
 
-        // A body reaches its radius beyond its centre: 6 cells from +1 touches row +7.
-        Assert.True(Shapes.Blocks(SouthEdgeWall, 0, 1, Shapes.BodyRadius));
-        Assert.False(Shapes.Blocks(SouthEdgeWall, 0, 0, Shapes.BodyRadius));
+        // A body reaches its radius beyond its centre: 6 cells from +2 touches row +8.
+        Assert.True(Shapes.Blocks(SouthEdgeWall, 0, 2, Shapes.BodyRadius));
+        Assert.False(Shapes.Blocks(SouthEdgeWall, 0, 1, Shapes.BodyRadius));
     }
 
     [Fact]

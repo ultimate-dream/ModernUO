@@ -66,9 +66,12 @@ public class ItemPacketTests : IDisposable
             Location = new Point3D(1000, 100, -10)
         };
 
-        PacketAssert.Sends(
-            new WorldItemHS(item),
+        item.SetFineLocation(item.Location, -4, 7);
+
+        PacketAssert.SendsExtended(
+            _ => new WorldItemHS(item),
             ns => ns.SendWorldItem(item),
+            [0xFC, 7, 0, 0, 0xFF],
             ProtocolChanges.StygianAbyss | ProtocolChanges.HighSeas
         );
     }

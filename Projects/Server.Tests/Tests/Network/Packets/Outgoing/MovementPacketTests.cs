@@ -34,7 +34,8 @@ public class MovementPacketTests
 
         const byte seq = 100;
 
-        PacketAssert.Sends(new MovementRej(seq, m), ns => ns.SendMovementRej(seq, m));
+        m.SetFineFacing(5);
+        PacketAssert.SendsExtended(_ => new MovementRej(seq, m), ns => ns.SendMovementRej(seq, m), [0, 0, 5]);
     }
 
     [Fact]
@@ -45,6 +46,6 @@ public class MovementPacketTests
 
         const byte seq = 100;
 
-        PacketAssert.Sends(MovementAck.Instantiate(seq, m), ns => ns.SendMovementAck(seq, m));
+        PacketAssert.SendsExtended(_ => MovementAck.Instantiate(seq, m), ns => ns.SendMovementAck(seq, m), [0, 0]);
     }
 }

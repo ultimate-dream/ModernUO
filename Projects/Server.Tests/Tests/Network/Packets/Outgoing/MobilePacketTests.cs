@@ -58,10 +58,12 @@ public class MobilePacketTests
         m.DefaultMobileInit();
 
         var noto = 10;
+        m.SetFineFacing(5);
 
-        PacketAssert.Sends(
+        PacketAssert.SendsExtended(
             ns => new MobileMoving(m, noto, ns.StygianAbyss),
             ns => ns.SendMobileMoving(m, noto),
+            [0, 0, 5],
             protocolChanges
         );
     }
@@ -205,8 +207,9 @@ public class MobilePacketTests
         var m = new Mobile((Serial)0x1);
         m.DefaultMobileInit();
         m.SolidHueOverride = solidHueOverride;
+        m.SetFineFacing(5);
 
-        PacketAssert.Sends(ns => new MobileUpdate(m, ns.StygianAbyss), ns => ns.SendMobileUpdate(m), changes);
+        PacketAssert.SendsExtended(ns => new MobileUpdate(m, ns.StygianAbyss), ns => ns.SendMobileUpdate(m), [0, 0, 5], changes);
     }
 
     [Theory]
@@ -254,10 +257,14 @@ public class MobilePacketTests
         beheld.FacialHairItemID = facialHairItemId;
         beheld.FacialHairHue = facialHairHue;
 
-        PacketAssert.Sends(
+        beheld.SetFineFacing(5);
+
+        PacketAssert.SendsExtended(
             ns => new MobileIncoming(ns, beholder, beheld),
             ns => ns.SendMobileIncoming(beholder, beheld),
-            changes
+            [0, 0, 5],
+            changes,
+            beforeEquipment: 19
         );
     }
 
