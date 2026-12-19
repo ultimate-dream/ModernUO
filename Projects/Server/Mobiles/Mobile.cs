@@ -4611,7 +4611,8 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                     _subY,
                     newSubX + tileDx * FineUnitsPerTile - _subX,
                     newSubY + tileDy * FineUnitsPerTile - _subY,
-                    _bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius
+                    _bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius,
+                    CanSwim || (Player && Alive && Body.IsHuman && !Mounted && !Flying && CalcMoves.IsWetSupportAt(m_Map, oldLocation))
                 ))
             {
                 return false;

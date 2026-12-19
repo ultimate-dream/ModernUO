@@ -36,6 +36,8 @@ public static class ServerConfiguration
 
     public static HashSet<string> DataDirectories => _settings.DataDirectories;
 
+    internal static bool HasDataDirectories => _settings?.DataDirectories?.Count > 0;
+
     public static List<IPEndPoint> Listeners => _settings.Listeners;
 
     public static string ConfigurationFilePath => _relPath;

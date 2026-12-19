@@ -394,10 +394,21 @@ public class GenericEntityPersistence<T> : GenericPersistence, IGenericEntityPer
         return serialized;
     }
 
+    private static bool IsRetiredType(string typeName) =>
+        string.Equals(typeName, "Server.Items.Sphere", StringComparison.Ordinal) ||
+        string.Equals(typeName, "Server.Items.Cube", StringComparison.Ordinal) ||
+        string.Equals(typeName, "Server.Items.PhysicsBarrel", StringComparison.Ordinal);
+
     private static ConstructorInfo GetConstructorFor(string typeName, Type t, Type[] constructorTypes)
     {
         if (t?.IsAbstract != false)
         {
+            if (IsRetiredType(typeName))
+            {
+                logger.Information("Removing retired type {Type} from save.", typeName);
+                return null;
+            }
+
             Console.WriteLine("failed");
 
             var issue = t?.IsAbstract == true ? "marked abstract" : "not found";

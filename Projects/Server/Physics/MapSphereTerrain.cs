@@ -3,14 +3,18 @@ using Uohd.Physics;
 namespace Server.Physics;
 
 /// <summary>
-///     Feeds the shared sphere physics land and static tiles from a map's files (no dynamic items or
-///     multis), the same inputs the uohd client reads, so both simulations see the same terrain.
+///     Projectile and jump queries include multis and ground items in addition to map terrain.
 /// </summary>
 public sealed class MapSphereTerrain : IJumpTerrain
 {
     private readonly Map _map;
 
-    public MapSphereTerrain(Map map) => _map = map;
+    public MapSphereTerrain(Map map)
+    {
+        _map = map;
+        // The first sweep needs the model overhang before it asks for nearby tiles.
+        Server.Movement.Movement.EnsureFootprints();
+    }
 
     private bool InBounds(int x, int y) =>
         _map != null && _map != Map.Internal && x >= 0 && y >= 0 && x < _map.Width && y < _map.Height;
@@ -85,6 +89,7 @@ public sealed class MapSphereTerrain : IJumpTerrain
 
     public int GetProjectileStatics(int x, int y, SphereStatic[] buffer)
     {
+        Server.Movement.Movement.EnsureFootprints();
         var count = ReadStatics(x, y, buffer, true);
         if (_map == null || x < 0 || y < 0 || x >= _map.Width || y >= _map.Height)
         {
@@ -99,6 +104,7 @@ public sealed class MapSphereTerrain : IJumpTerrain
             }
             var data = TileData.ItemTable[item.ItemID & TileData.MaxItemValue];
             buffer[count++] = new SphereStatic { Graphic = item.ItemID, Z = item.Z, Height = data.Height,
+                SubX = (sbyte)item.SubX, SubY = (sbyte)item.SubY,
                 Impassable = (data.Flags & TileFlag.Impassable) != 0, Surface = (data.Flags & TileFlag.Surface) != 0,
                 Bridge = (data.Flags & TileFlag.Bridge) != 0, Roof = (data.Flags & TileFlag.Roof) != 0,
                 Wet = (data.Flags & TileFlag.Wet) != 0, Wall = (data.Flags & TileFlag.Wall) != 0 };

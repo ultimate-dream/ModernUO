@@ -1222,7 +1222,6 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
     /// <summary>
     ///     Client-side 3D model drawn instead of the item's art while it lies in the world (0 = none).
-    ///     IDs are shared with the uohd client's Geometry.Models registry: 1 = Cube.
     /// </summary>
     public virtual ushort ModelID => 0;
 

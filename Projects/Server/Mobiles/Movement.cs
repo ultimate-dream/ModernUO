@@ -18,14 +18,18 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using Server.Collections;
 using Server.Items;
+using Server.Logging;
 using Uohd.World;
+using Uohd.WorldModels;
 
 namespace Server.Movement;
 
 public static class Movement
 {
+    private static readonly ILogger _logger = LogFactory.GetLogger(typeof(Movement));
+
     // uohd: the tile a fine step lands on while Mobile.Move checks it. Impassable items there with a
-    // footprint (Uohd.World.Shapes) don't block the tile: Move has already swept the step
+    // footprint don't block the tile: Move has already swept the step
     // against their footprints, with the body's radius.
     private static bool _hasFineTarget;
     private static int _fineX, _fineY;
@@ -178,8 +182,17 @@ public static class Movement
     ///     checked: it does unless the step lands on that tile and the item has a footprint (which the
     ///     sweep checks).
     /// </summary>
-    public static bool ItemBlocks(int itemId, int x, int y) =>
-        !_hasFineTarget || x != _fineX || y != _fineY || !Shapes.HasFootprint(itemId);
+    public static bool ItemBlocks(int itemId, int x, int y)
+    {
+        if (!_hasFineTarget || x != _fineX || y != _fineY)
+        {
+            return true;
+        }
+
+        EnsureFootprints();
+        ItemData data = TileData.ItemTable[itemId & TileData.MaxItemValue];
+        return !SubTileCollision.HasFineFootprint(itemId, data.CalcHeight, data.Wet);
+    }
 
     public static void EnsureFootprints()
     {
@@ -187,14 +200,87 @@ public static class Movement
         {
             Shapes.Load(Path.Combine(Core.BaseDirectory, "Data", "shapes.jsonl"));
         }
+
+        EnsureWorldModels();
     }
+
+    // Empty means the default data search was attempted. Null leaves it pending until startup completes.
+    private static string _attemptedModelDirectory;
+
+    private static void EnsureWorldModels()
+    {
+        var directory = Environment.GetEnvironmentVariable("UOHD_WORLD_MODELS_DIRECTORY");
+        if (string.IsNullOrEmpty(directory))
+        {
+            directory = ServerConfiguration.HasDataDirectories ? string.Empty : null;
+        }
+
+        if (directory == _attemptedModelDirectory)
+        {
+            return;
+        }
+
+        _attemptedModelDirectory = directory;
+        string path = "world_models/models.bin";
+        try
+        {
+            if (directory == null)
+            {
+                WorldModelCollision.Clear();
+                return;
+            }
+
+            path = directory.Length > 0 ? Path.Combine(directory, "models.bin") : Core.FindDataFile(path, false);
+            if (path == null || !File.Exists(path))
+            {
+                if (WorldModelCollision.LoadedPath != null)
+                {
+                    WorldModelCollision.Clear();
+                }
+
+                return;
+            }
+
+            path = Path.GetFullPath(path);
+            if (path != WorldModelCollision.LoadedPath && WorldModelCollision.Load(path))
+            {
+                _logger.Information("Loaded {Count} world collision models from {Path}", WorldModelCollision.Count, path);
+            }
+        }
+        catch (Exception ex)
+        {
+            WorldModelCollision.Clear();
+            _logger.Warning(ex, "Could not load world collision models from {Path}", path);
+        }
+    }
+
+    private readonly struct OverlapState
+    {
+        public readonly Map Map;
+        public readonly int Z;
+        public readonly int Radius;
+        public readonly bool Swimming;
+
+        public OverlapState(Map map, int z, int radius, bool swimming)
+        {
+            Map = map;
+            Z = z;
+            Radius = radius;
+            Swimming = swimming;
+        }
+    }
+
+    private static readonly Func<OverlapState, int, int, int, int, bool, int> _tileOverlapCallback = TileOverlapCallback;
+
+    private static int TileOverlapCallback(OverlapState state, int tx, int ty, int sx, int sy, bool own) =>
+        TileOverlap(state.Map, tx, ty, state.Z, sx, sy, state.Radius, own, state.Swimming);
 
     /// <summary>
     ///     How deep a body of <paramref name="radius" /> cells at height z, standing at fine
     ///     sub-position (subX, subY) of tile (x, y), is in the impassable items that overlap it
-    ///     vertically, on that tile and the neighbours it reaches (Shapes.SumOverReach; 0 = clear).
+    ///     vertically, on that tile and the neighbours it reaches (SubTileCollision.SumOverReach; 0 = clear).
     /// </summary>
-    public static int FootprintOverlap(Map map, int x, int y, int z, int subX, int subY, int radius)
+    public static int FootprintOverlap(Map map, int x, int y, int z, int subX, int subY, int radius, bool swimming = false)
     {
         if (map == null || map == Map.Internal)
         {
@@ -203,10 +289,10 @@ public static class Movement
 
         EnsureFootprints();
 
-        return Shapes.SumOverReach(x, y, subX, subY, radius, (tx, ty, sx, sy, own) => TileOverlap(map, tx, ty, z, sx, sy, radius, own));
+        return SubTileCollision.SumOverReach(x, y, subX, subY, radius, new OverlapState(map, z, radius, swimming), _tileOverlapCallback);
     }
 
-    private static int TileOverlap(Map map, int x, int y, int z, int subX, int subY, int radius, bool ownTile)
+    private static int TileOverlap(Map map, int x, int y, int z, int subX, int subY, int radius, bool ownTile, bool swimming)
     {
         var overlap = 0;
         var floorZ = int.MinValue;
@@ -231,9 +317,11 @@ public static class Movement
             var id = tile.ID & TileData.MaxItemValue;
             var data = TileData.ItemTable[id];
 
-            if (data.Impassable && Shapes.OverlapsBody(tile.Z, tile.Z + data.CalcHeight, z, floorZ))
+            if (data.Impassable && (!swimming || !data.Wet))
             {
-                overlap += Shapes.ItemOverlap(id, subX, subY, radius, ownTile);
+                overlap += SubTileCollision.ItemWalkOverlap(
+                    id, tile.Z, data.CalcHeight, 0, 0, z, floorZ, subX, subY, radius, ownTile
+                );
             }
         }
 
@@ -242,22 +330,19 @@ public static class Movement
             var id = item.ItemID & TileData.MaxItemValue;
             var data = TileData.ItemTable[id];
 
-            if (item.Visible && data.Impassable && Shapes.OverlapsBody(item.Z, item.Z + data.CalcHeight, z, floorZ))
+            if (item.Visible && data.Impassable && (!swimming || !data.Wet))
             {
-                overlap += Shapes.ItemOverlap(id, subX, subY, radius, ownTile);
+                overlap += SubTileCollision.ItemWalkOverlap(
+                    id, item.Z, data.CalcHeight, (sbyte)item.SubX, (sbyte)item.SubY, z, floorZ, subX, subY, radius, ownTile
+                );
             }
         }
 
         return overlap;
     }
 
-    // The higher of floorZ and a walkable (non-impassable) surface's top, if within reach.
-    private static int Floor(ItemData data, int z, int reach, int floorZ)
-    {
-        var top = z + data.Height;
-
-        return data.Surface && !data.Impassable && top <= reach && top > floorZ ? top : floorZ;
-    }
+    private static int Floor(ItemData data, int z, int reach, int floorZ) =>
+        SubTileCollision.Floor(data.Surface, data.Impassable, z, data.Height, reach, floorZ);
 
     /// <summary>
     ///     Whether a fine step of (dx, dy) units from <paramref name="loc" /> at (subX, subY) is
@@ -265,7 +350,7 @@ public static class Movement
     ///     (Shapes.CanSweep): it can't skip over a thin wall, leave a tile through one or press up
     ///     against one, and a body already too close may only move away.
     /// </summary>
-    public static bool CanSweepFine(Map map, Point3D loc, int subX, int subY, int dx, int dy, int radius)
+    public static bool CanSweepFine(Map map, Point3D loc, int subX, int subY, int dx, int dy, int radius, bool swimming = false)
     {
         if (map == null || map == Map.Internal)
         {
@@ -281,7 +366,7 @@ public static class Movement
             subY,
             dx,
             dy,
-            (tx, ty, sx, sy) => FootprintOverlap(map, tx, ty, z, sx, sy, radius)
+            (tx, ty, sx, sy) => FootprintOverlap(map, tx, ty, z, sx, sy, radius, swimming)
         );
     }
 
