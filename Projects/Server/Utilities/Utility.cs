@@ -1475,18 +1475,27 @@ public static partial class Utility
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static double GetDistanceToSqrt(this IEntity entity, Point2D p) => GetDistanceToSqrt(entity.Location, p);
+    public static double GetDistanceToSqrt(this IEntity entity, Point2D p) =>
+        GetDistanceToSqrt(entity.InteractionLocation(), p);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static double GetDistanceToSqrt(this IEntity entity, Point3D p) => GetDistanceToSqrt(entity.Location, p);
+    public static double GetDistanceToSqrt(this IEntity entity, Point3D p) =>
+        GetDistanceToSqrt(entity.InteractionLocation(), p);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static double GetDistanceToSqrt(this IEntity from, IEntity to) => GetDistanceToSqrt(from.Location, to.Location);
+    public static double GetDistanceToSqrt(this IEntity from, IEntity to) =>
+        GetDistanceToSqrt(from.InteractionLocation(), to.InteractionLocation());
 
     public static double GetDistanceToSqrt(this IEntity entity, IPoint2D p)
     {
-        var xDelta = entity.X - p.X;
-        var yDelta = entity.Y - p.Y;
+        var origin = entity.InteractionLocation();
+        if (p is IEntity target)
+        {
+            return GetDistanceToSqrt(origin, target.InteractionLocation());
+        }
+
+        var xDelta = origin.X - p.X;
+        var yDelta = origin.Y - p.Y;
 
         return Math.Sqrt(xDelta * xDelta + yDelta * yDelta);
     }

@@ -119,7 +119,7 @@ public abstract class Target
             return false;
         }
 
-        loc = item.GetWorldLocation();
+        loc = item.InteractionLocation();
         map = item.Map;
         return true;
     }
@@ -138,7 +138,7 @@ public abstract class Target
             return false;
         }
 
-        loc = mobile.Location;
+        loc = mobile.InteractionLocation();
         map = mobile.Map;
         return true;
     }

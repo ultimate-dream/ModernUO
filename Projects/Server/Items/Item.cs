@@ -1820,9 +1820,9 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
         set => Location = new Point3D(m_Location.m_X, m_Location.m_Y, value);
     }
 
-    public virtual bool InRange(Point2D p, int range) => Utility.InRange(p.X, p.Y, X, Y, range);
+    public virtual bool InRange(Point2D p, int range) => EntityPosition.Within(this, p.X, p.Y, range);
 
-    public virtual bool InRange(Point3D p, int range) => Utility.InRange(p.X, p.Y, X, Y, range);
+    public virtual bool InRange(Point3D p, int range) => EntityPosition.Within(this, p.X, p.Y, range);
 
     public ExpandFlag GetExpandFlags()
     {
@@ -2619,7 +2619,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
                 soundID = 0x42;
             }
 
-            from.SendSound(soundID, GetWorldLocation());
+            from.SendSound(soundID, this.InteractionLocation());
         }
 
         return true;
@@ -3799,7 +3799,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
     public virtual bool DropToMobile(Mobile from, Mobile target, Point3D p) =>
         !(Deleted || from.Deleted || target.Deleted) && from.Map == target.Map && from.Map != null &&
-        target.Map != null && (from.AccessLevel >= AccessLevel.GameMaster || from.InRange(target.Location, 2)) &&
+        target.Map != null && (from.AccessLevel >= AccessLevel.GameMaster || from.InRange(target, 2)) &&
         from.CanSee(target) && from.InLOS(target) && from.OnDroppedItemToMobile(this, target) &&
         OnDroppedToMobile(from, target) && target.OnDragDrop(from, this);
 
@@ -3827,7 +3827,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
             return false;
         }
 
-        if (from.AccessLevel < AccessLevel.GameMaster && !from.InRange(target.GetWorldLocation(), 2))
+        if (from.AccessLevel < AccessLevel.GameMaster && !from.InRange(target.InteractionLocation(), 2))
         {
             return false;
         }
@@ -3864,7 +3864,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
             return false;
         }
 
-        if (from.AccessLevel < AccessLevel.GameMaster && !from.InRange(target.GetWorldLocation(), 2))
+        if (from.AccessLevel < AccessLevel.GameMaster && !from.InRange(target.InteractionLocation(), 2))
         {
             return false;
         }
@@ -4159,7 +4159,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
 
         MoveToWorld(p, from.Map);
 
-        from.SendSound(soundID == -1 ? 0x42 : soundID, GetWorldLocation());
+        from.SendSound(soundID == -1 ? 0x42 : soundID, this.InteractionLocation());
 
         return true;
     }

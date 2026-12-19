@@ -22,6 +22,42 @@ namespace Server;
 
 public partial class Map
 {
+    // Effects use the visible position of both their origin and their audience.
+    // Normal map streaming and movement packets use the stored coordinates.
+    internal EffectClients GetEffectClients(Point3D origin) => new(this, origin);
+
+    internal ref struct EffectClients
+    {
+        private ClientBoundsEnumerator _clients;
+        private readonly Rectangle2D _bounds;
+        private readonly bool _project;
+
+        internal EffectClients(Map map, Point3D origin)
+        {
+            var r = Core.GlobalMaxUpdateRange;
+            _bounds = new Rectangle2D(origin.X - r, origin.Y - r, 2 * r + 1, 2 * r + 1);
+            var search = EntityPosition.SearchBounds(map, _bounds);
+            _project = EntityPosition.Project != null;
+            _clients = new ClientBoundsEnumerator(map, search, false);
+        }
+
+        public readonly EffectClients GetEnumerator() => this;
+        public NetState Current => _clients.Current;
+
+        public bool MoveNext()
+        {
+            while (_clients.MoveNext())
+            {
+                if (!_project || _bounds.Contains(Current.Mobile.InteractionLocation()))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ClientAtEnumerable GetClientsAt(Point3D p) => GetClientsAt(new Point2D(p.X, p.Y));
 

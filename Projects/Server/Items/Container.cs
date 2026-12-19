@@ -519,7 +519,7 @@ public partial class Container : Item
 
     public override void OnDoubleClickSecureTrade(Mobile from)
     {
-        if (from.InRange(GetWorldLocation(), 2))
+        if (from.InRange(this.InteractionLocation(), 2))
         {
             DisplayTo(from);
 
@@ -606,7 +606,7 @@ public partial class Container : Item
 
         if (Openers != null)
         {
-            var worldLoc = GetWorldLocation();
+            var worldLoc = this.InteractionLocation();
             var map = Map;
 
             for (var i = 0; i < Openers.Count; ++i)
@@ -678,7 +678,7 @@ public partial class Container : Item
 
     public override void OnDoubleClick(Mobile from)
     {
-        if (from.AccessLevel > AccessLevel.Player || from.InRange(GetWorldLocation(), 2))
+        if (from.AccessLevel > AccessLevel.Player || from.InRange(this.InteractionLocation(), 2))
         {
             DisplayTo(from);
         }

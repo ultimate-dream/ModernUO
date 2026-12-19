@@ -48,7 +48,7 @@ namespace Server.Items
             protected override void OnTarget(Mobile from, object targeted)
             {
                 var point = targeted as IPoint3D;
-                if (!_wand.CanUse(from) || point == null || !from.InRange(new Point3D(point), 12) ||
+                if (!_wand.CanUse(from) || point == null ||
                     DateTime.UtcNow < _wand._nextUse || PhysicsFireworks.ActiveCount >= 16)
                 {
                     return;
@@ -56,10 +56,10 @@ namespace Server.Items
 
                 _wand._nextUse = DateTime.UtcNow + TimeSpan.FromMilliseconds(600);
                 var terrain = new MapSphereTerrain(from.Map);
-                var state = SpherePhysics.LaunchFirework(terrain,
-                    SpherePhysics.FromTile(from.X, from.SubX), SpherePhysics.FromTile(from.Y, from.SubY),
-                    SpherePhysics.ZToQ(from.Z + 6), point.X * SpherePhysics.One, point.Y * SpherePhysics.One,
-                    SpherePhysics.ZToQ(point.Z + 1));
+                var origin = PhysicalPosition.Of(from, hands: true);
+                var target = PhysicalPosition.Of(point);
+                var state = SpherePhysics.LaunchFirework(terrain, origin.X, origin.Y, SpherePhysics.ZToQ(origin.Z),
+                    target.X, target.Y, SpherePhysics.ZToQ(target.Z + 1));
                 PhysicsFireworks.Launch(from.Map, state, unchecked((uint)Utility.RandomMinMax(1, int.MaxValue)));
             }
         }

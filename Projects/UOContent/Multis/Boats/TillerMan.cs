@@ -72,7 +72,7 @@ public partial class TillerMan : Item
     {
         if (_boat?.Contains(from) == true)
         {
-            _boat.BeginRename(from);
+            ShipController.Open(from, this);
         }
         else
         {

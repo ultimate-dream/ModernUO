@@ -91,23 +91,11 @@ public class Entity : IEntity
     {
     }
 
-    public bool InRange(Point2D p, int range) =>
-        p.m_X >= Location.m_X - range
-        && p.m_X <= Location.m_X + range
-        && p.m_Y >= Location.m_Y - range
-        && p.m_Y <= Location.m_Y + range;
+    public bool InRange(Point2D p, int range) => EntityPosition.Within(this, p.X, p.Y, range);
 
-    public bool InRange(Point3D p, int range) =>
-        p.m_X >= Location.m_X - range
-        && p.m_X <= Location.m_X + range
-        && p.m_Y >= Location.m_Y - range
-        && p.m_Y <= Location.m_Y + range;
+    public bool InRange(Point3D p, int range) => EntityPosition.Within(this, p.X, p.Y, range);
 
-    public bool InRange(IPoint2D p, int range) =>
-        p.X >= Location.m_X - range
-        && p.X <= Location.m_X + range
-        && p.Y >= Location.m_Y - range
-        && p.Y <= Location.m_Y + range;
+    public bool InRange(IPoint2D p, int range) => EntityPosition.Within(this, p, range);
 
     public void Deserialize(IGenericReader reader)
     {

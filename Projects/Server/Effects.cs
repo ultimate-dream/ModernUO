@@ -61,7 +61,7 @@ public static class Effects
         ParticleSupportType == ParticleSupportType.Full ||
         ParticleSupportType == ParticleSupportType.Detect && (state.IsUOTDClient || state.IsEnhancedClient);
 
-    public static void PlaySound(IEntity e, int soundID) => PlaySound(e.Location, e.Map, soundID);
+    public static void PlaySound(IEntity e, int soundID) => PlaySound(e.InteractionLocation(), e.Map, soundID);
 
     public static void PlaySound(Point3D p, Map map, int soundID)
     {
@@ -74,7 +74,7 @@ public static class Effects
         {
             var buffer = stackalloc byte[OutgoingEffectPackets.SoundPacketLength].InitializePacket();
 
-            foreach (var state in map.GetClientsInRange(p))
+            foreach (var state in map.GetEffectClients(p))
             {
                 state.Mobile.ProcessDelta();
                 OutgoingEffectPackets.CreateSoundEffect(buffer, soundID, p);
@@ -98,7 +98,7 @@ public static class Effects
         var boltEffect = stackalloc byte[OutgoingEffectPackets.BoltEffectLength].InitializePacket();
         var soundEffect = sound ? stackalloc byte[OutgoingEffectPackets.SoundPacketLength].InitializePacket() : null;
 
-        foreach (var state in map.GetClientsInRange(e.Location))
+        foreach (var state in map.GetEffectClients(e.InteractionLocation()))
         {
             if (state.Mobile.CanSee(e))
             {
@@ -125,7 +125,7 @@ public static class Effects
 
     public static void SendLocationEffect(
         IEntity e, int itemID, int duration, int speed = 10, int hue = 0, int renderMode = 0
-    ) => SendLocationEffect(e.Location, e.Map, itemID, duration, speed, hue, renderMode);
+    ) => SendLocationEffect(e.InteractionLocation(), e.Map, itemID, duration, speed, hue, renderMode);
 
     public static void SendLocationEffect(
         Point3D p, Map map, int itemID, int duration, int speed = 10, int hue = 0, int renderMode = 0
@@ -165,7 +165,8 @@ public static class Effects
 
         var regular = itemID != 0 ? stackalloc byte[OutgoingEffectPackets.HuedEffectLength].InitializePacket() : null;
 
-        foreach (var state in map.GetClientsInRange(e.Location))
+        var location = e.InteractionLocation();
+        foreach (var state in map.GetEffectClients(location))
         {
             state.Mobile.ProcessDelta();
 
@@ -181,7 +182,7 @@ public static class Effects
             {
                 OutgoingEffectPackets.CreateLocationHuedEffect(
                     regular,
-                    e.Location, itemID, speed, duration, hue, renderMode
+                    location, itemID, speed, duration, hue, renderMode
                 );
                 state.Send(regular);
             }
@@ -198,7 +199,7 @@ public static class Effects
             target, itemID, speed, duration, hue, renderMode
         );
 
-        SendPacket(target.Location, target.Map, effect);
+        SendPacket(target.InteractionLocation(), target.Map, effect);
     }
 
     public static void SendTargetParticles(
@@ -226,7 +227,7 @@ public static class Effects
         var particles = stackalloc byte[OutgoingEffectPackets.ParticleEffectLength].InitializePacket();
         var regular = itemID != 0 ? stackalloc byte[OutgoingEffectPackets.HuedEffectLength].InitializePacket() : null;
 
-        foreach (var state in map.GetClientsInRange(target.Location))
+        foreach (var state in map.GetEffectClients(target.InteractionLocation()))
         {
             state.Mobile.ProcessDelta();
 
@@ -291,13 +292,14 @@ public static class Effects
     {
         (from as Mobile)?.ProcessDelta();
 
+        var source = from.InteractionLocation();
         SendMovingEffect(
             from.Serial,
             Serial.Zero,
-            from.Location,
+            source,
             from.Map,
             itemID,
-            from.Location,
+            source,
             to,
             speed,
             duration,
@@ -316,14 +318,15 @@ public static class Effects
         (from as Mobile)?.ProcessDelta();
         (to as Mobile)?.ProcessDelta();
 
+        var source = from.InteractionLocation();
         SendMovingEffect(
-            from,
-            to,
-            from.Location,
+            from.Serial,
+            to.Serial,
+            source,
             from.Map,
             itemID,
-            from.Location,
-            to.Location,
+            source,
+            to.InteractionLocation(),
             speed,
             duration,
             fixedDirection,
@@ -438,7 +441,7 @@ public static class Effects
         var particles = stackalloc byte[OutgoingEffectPackets.ParticleEffectLength].InitializePacket();
         var regular = itemID != 0 ? stackalloc byte[OutgoingEffectPackets.HuedEffectLength].InitializePacket() : null;
 
-        foreach (var state in map.GetClientsInRange(from.Location))
+        foreach (var state in map.GetEffectClients(from.InteractionLocation()))
         {
             state.Mobile.ProcessDelta();
 
@@ -469,7 +472,7 @@ public static class Effects
             return;
         }
 
-        foreach (var state in map.GetClientsInRange(origin))
+        foreach (var state in map.GetEffectClients(origin))
         {
             state.Mobile.ProcessDelta();
             state.Send(effectBuffer);

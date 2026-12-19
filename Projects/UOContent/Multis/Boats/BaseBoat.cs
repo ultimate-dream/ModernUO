@@ -176,7 +176,14 @@ namespace Server.Multis
         public Direction Moving { get; set; }
 
         [CommandProperty(AccessLevel.GameMaster)]
-        public bool IsMoving => _moveTimer?.Running == true;
+        public bool IsMoving => _moveTimer?.Running == true || ShipController.UnderWay(this);
+        internal bool IsTurning => _turnTimer?.Running == true;
+
+        internal void CancelStockMotion()
+        {
+            _turnTimer?.Stop();
+            StopMove(false);
+        }
 
         [CommandProperty(AccessLevel.GameMaster)]
         public int Speed { get; set; }
@@ -368,6 +375,7 @@ namespace Server.Multis
 
         public override void OnAfterDelete()
         {
+            ShipController.Forget(this);
             TillerMan?.Delete();
             Hold?.Delete();
             PPlank?.Delete();
@@ -879,7 +887,10 @@ namespace Server.Multis
             }
         }
 
-        public bool StartCourse(string navPoint, bool single, bool message)
+        public bool StartCourse(string navPoint, bool single, bool message) =>
+            SelectNavPoint(navPoint, message) && StartCourse(single, message);
+
+        internal bool SelectNavPoint(string navPoint, bool message)
         {
             var number = -1;
 
@@ -924,10 +935,30 @@ namespace Server.Multis
             }
 
             NextNavPoint = number;
-            return StartCourse(single, message);
+            return true;
         }
 
         public bool StartCourse(bool single, bool message)
+        {
+            if (ShipController.Busy(this) || !PrepareCourse(single, message))
+            {
+                return false;
+            }
+
+            Speed = FastSpeed;
+            if (!SafelyStartMoveTimer(FastInterval, single))
+            {
+                return false;
+            }
+
+            if (message)
+            {
+                TillerMan?.Say(501429); // Aye aye sir.
+            }
+            return true;
+        }
+
+        internal bool PrepareCourse(bool single, bool message)
         {
             if (CheckDecay())
             {
@@ -974,19 +1005,7 @@ namespace Server.Multis
                 return false;
             }
 
-            Speed = FastSpeed;
             Order = single ? BoatOrder.Single : BoatOrder.Course;
-
-            if (!SafelyStartMoveTimer(FastInterval, single))
-            {
-                return false;
-            }
-
-            if (message)
-            {
-                TillerMan?.Say(501429); // Aye aye sir.
-            }
-
             return true;
         }
 
@@ -1015,6 +1034,12 @@ namespace Server.Multis
 
                     if (keyword >= 0x42 && keyword <= 0x6B)
                     {
+                        if (ShipController.TrySpeech(this, e, keyword))
+                        {
+                            e.Handled = true;
+                            break;
+                        }
+
                         switch (keyword)
                         {
                             case 0x42:
@@ -1230,6 +1255,11 @@ namespace Server.Multis
 
         public bool StartTurn(int offset, bool message)
         {
+            if (ShipController.Busy(this))
+            {
+                return false;
+            }
+
             if (CheckDecay())
             {
                 return false;
@@ -1311,6 +1341,11 @@ namespace Server.Multis
 
         public bool StartMove(Direction dir, int speed, int clientSpeed, TimeSpan interval, bool single, bool message)
         {
+            if (ShipController.Busy(this))
+            {
+                return false;
+            }
+
             if (CheckDecay())
             {
                 return false;
@@ -1424,7 +1459,8 @@ namespace Server.Multis
 
             var newComponents = MultiData.GetComponents(itemID);
 
-            for (var x = 0; x < newComponents.Width; ++x)
+            var checkTerrain = !ShipController.CheckedTerrain(this);
+            for (var x = 0; checkTerrain && x < newComponents.Width; ++x)
             {
                 for (var y = 0; y < newComponents.Height; ++y)
                 {
@@ -1477,6 +1513,19 @@ namespace Server.Multis
                 newComponents.Width,
                 newComponents.Height
             );
+
+            if (!checkTerrain)
+            {
+                // The cardinal proxy can extend past the rotated hull onto
+                // a quay. Keep a bystander out of the next passenger scan.
+                foreach (var mobile in map.GetMobilesInBounds(bounds))
+                {
+                    if (!Contains(mobile) && newComponents.Tiles[mobile.X - bounds.X][mobile.Y - bounds.Y].Length > 0)
+                    {
+                        return false;
+                    }
+                }
+            }
 
             foreach (var item in map.GetItemsInBounds(bounds))
             {
@@ -1563,7 +1612,9 @@ namespace Server.Multis
             return (Direction)((iDir - (int)Facing) & 0x7);
         }
 
-        public bool DoMovement(bool message)
+        public bool DoMovement(bool message) => DoMovement(message, null);
+
+        internal bool DoMovement(bool message, ShipController navigator)
         {
             Direction dir;
             int speed, clientSpeed;
@@ -1607,6 +1658,11 @@ namespace Server.Multis
 
                 MapItem.ConvertToWorld(dest.X, dest.Y, out var x, out var y);
 
+                // Keep map validation and arrival handling common to both movement modes.
+                if (navigator != null && navigator.SailTo(x, y))
+                {
+                    return true;
+                }
                 dir = GetMovementFor(x, y, out var maxSpeed);
 
                 if (maxSpeed == 0)
@@ -1804,7 +1860,7 @@ namespace Server.Multis
                     else if (e is Mobile m)
                     {
                         m.NoMoveHS = true;
-                        m.Location = new Point3D(m.X + xOffset, m.Y + yOffset, m.Z);
+                        ShipController.Carry(this, m, new Point3D(m.X + xOffset, m.Y + yOffset, m.Z));
                         m.NoMoveHS = false;
                     }
                 }
@@ -1869,7 +1925,7 @@ namespace Server.Multis
                 }
                 else if (e is Mobile m)
                 {
-                    m.Location = new Point3D(m.X + xOffset, m.Y + yOffset, m.Z + zOffset);
+                    ShipController.Carry(this, m, new Point3D(m.X + xOffset, m.Y + yOffset, m.Z + zOffset));
                 }
             }
 
@@ -2082,7 +2138,7 @@ namespace Server.Multis
             while (queue.Count > 0)
             {
                 var e = queue.Dequeue();
-                e.Location = Rotate(e.Location, count);
+                ShipController.Carry(this, e, Rotate(e.Location, count), count);
             }
 
             if (TillerMan != null)

@@ -872,7 +872,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
 
         if (o is Mobile mobile)
         {
-            p = mobile.Location;
+            p = mobile.InteractionLocation();
             p.Z += 14; // eye ? 15 : 10;
         }
         else if (o is Item item)
@@ -885,7 +885,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
             }
             else
             {
-                p = item.GetWorldLocation();
+                p = item.InteractionLocation();
                 p.Z += item.ItemData.Height / 2 + 1;
             }
         }
@@ -1623,7 +1623,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
 
         var rect = new Rectangle2D(pTop.X, pTop.Y, pBottom.X - pTop.X + 1, pBottom.Y - pTop.Y + 1);
 
-        foreach (var item in GetItemsInBounds(rect))
+        foreach (var item in GetItemsInBounds(EntityPosition.SearchBounds(this, rect)))
         {
             if (!item.Visible)
             {
@@ -1643,11 +1643,11 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
                 continue;
             }
 
+            var itemLocation = item.InteractionLocation();
             for (var i = 0; i < path.Count; ++i)
             {
                 var pathPoint = path[i];
                 var pointTop = pathPoint.Z + 1;
-                var itemLocation = item.Location;
 
                 if (
                     // Item is on same tile as this point along the LOS path
@@ -1693,7 +1693,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
             return true;
         }
 
-        var eye = from.Location;
+        var eye = from.InteractionLocation();
 
         eye.Z += 14;
 
@@ -1707,8 +1707,8 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
             return true;
         }
 
-        var eye = from.Location;
-        var target = to.Location;
+        var eye = from.InteractionLocation();
+        var target = to.InteractionLocation();
 
         eye.Z += 14;
         target.Z += 14; // 10;

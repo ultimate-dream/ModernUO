@@ -3075,23 +3075,11 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     {
     }
 
-    public virtual bool InRange(Point2D p, int range) =>
-        p.m_X >= Location.m_X - range
-        && p.m_X <= Location.m_X + range
-        && p.m_Y >= Location.m_Y - range
-        && p.m_Y <= Location.m_Y + range;
+    public virtual bool InRange(Point2D p, int range) => EntityPosition.Within(this, p.X, p.Y, range);
 
-    public virtual bool InRange(Point3D p, int range) =>
-        p.m_X >= Location.m_X - range
-        && p.m_X <= Location.m_X + range
-        && p.m_Y >= Location.m_Y - range
-        && p.m_Y <= Location.m_Y + range;
+    public virtual bool InRange(Point3D p, int range) => EntityPosition.Within(this, p.X, p.Y, range);
 
-    public virtual bool InRange(IPoint2D p, int range) =>
-        p.X >= Location.m_X - range
-        && p.X <= Location.m_X + range
-        && p.Y >= Location.m_Y - range
-        && p.Y <= Location.m_Y + range;
+    public virtual bool InRange(IPoint2D p, int range) => EntityPosition.Within(this, p, range);
 
     protected virtual void OnRaceChange(Race oldRace)
     {
@@ -3771,7 +3759,8 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         }
     }
 
-    public virtual bool CheckAttack(Mobile m) => Utility.InUpdateRange(Location, m.Location) && CanSee(m) && InLOS(m);
+    public virtual bool CheckAttack(Mobile m) =>
+        Utility.InUpdateRange(this.InteractionLocation(), m.InteractionLocation()) && CanSee(m) && InLOS(m);
 
     /// <summary>
     ///     Overridable. Virtual event invoked after the <see cref="Combatant" /> property has changed.
@@ -5297,7 +5286,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         var root = item.RootParent;
         var okay = false;
 
-        if (!Utility.InUpdateRange(Location, item.GetWorldLocation()))
+        if (!Utility.InUpdateRange(this.InteractionLocation(), item.InteractionLocation()))
         {
             item.OnDoubleClickOutOfRange(this);
         }
@@ -5367,7 +5356,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             return;
         }
 
-        if (!Utility.InUpdateRange(Location, m.Location))
+        if (!Utility.InUpdateRange(this.InteractionLocation(), m.InteractionLocation()))
         {
             m.OnDoubleClickOutOfRange(this);
         }
@@ -5408,7 +5397,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 {
                     reject = LRReason.AreHolding;
                 }
-                else if (from.AccessLevel < AccessLevel.GameMaster && !from.InRange(item.GetWorldLocation(), 2))
+                else if (from.AccessLevel < AccessLevel.GameMaster && !from.InRange(item.InteractionLocation(), 2))
                 {
                     reject = LRReason.OutOfRange;
                 }
@@ -7209,7 +7198,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
         var buffer = stackalloc byte[OutgoingEffectPackets.SoundPacketLength].InitializePacket();
 
-        foreach (var state in m_Map.GetClientsInRange(m_Location))
+        foreach (var state in m_Map.GetEffectClients(this.InteractionLocation()))
         {
             if (state.Mobile.CanSee(this))
             {
@@ -8026,7 +8015,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             return pack != null && dropped.DropToItem(from, pack, new Point3D(-1, -1, 0));
         }
 
-        return from.InRange(Location, 2) && OpenTrade(from, dropped);
+        return from.InRange(this, 2) && OpenTrade(from, dropped);
     }
 
     public virtual bool CheckEquip(Item item)

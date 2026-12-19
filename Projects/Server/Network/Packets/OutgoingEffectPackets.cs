@@ -25,6 +25,9 @@ public static class OutgoingEffectPackets
     public const int HuedEffectLength = 36;
     public const int BoltEffectLength = 36;
 
+    private static Point3D Resolve(IPoint3D point) =>
+        point is IEntity entity ? entity.InteractionLocation() : new Point3D(point);
+
     public static void SendSoundEffect(this NetState ns, int soundID, IPoint3D target)
     {
         if (ns.CannotSendPackets())
@@ -50,9 +53,10 @@ public static class OutgoingEffectPackets
         writer.Write((byte)1);    // flags
         writer.Write((short)soundID);
         writer.Write((short)0); // volume
-        writer.Write((short)target.X);
-        writer.Write((short)target.Y);
-        writer.Write((short)target.Z);
+        var location = Resolve(target);
+        writer.Write((short)location.X);
+        writer.Write((short)location.Y);
+        writer.Write((short)location.Z);
     }
 
     public static void CreateParticleEffect(
@@ -73,12 +77,14 @@ public static class OutgoingEffectPackets
         writer.Write(from);
         writer.Write(to);
         writer.Write((short)itemID);
-        writer.Write((short)fromPoint.X);
-        writer.Write((short)fromPoint.Y);
-        writer.Write((sbyte)fromPoint.Z);
-        writer.Write((short)toPoint.X);
-        writer.Write((short)toPoint.Y);
-        writer.Write((sbyte)toPoint.Z);
+        var source = Resolve(fromPoint);
+        var destination = ReferenceEquals(fromPoint, toPoint) ? source : Resolve(toPoint);
+        writer.Write((short)source.X);
+        writer.Write((short)source.Y);
+        writer.Write((sbyte)source.Z);
+        writer.Write((short)destination.X);
+        writer.Write((short)destination.Y);
+        writer.Write((sbyte)destination.Z);
         writer.Write((byte)speed);
         writer.Write((byte)duration);
         writer.Write((byte)0);
@@ -104,8 +110,8 @@ public static class OutgoingEffectPackets
         e.Serial,
         Serial.Zero,
         itemID,
-        e.Location,
-        e.Location,
+        e,
+        e,
         speed,
         duration,
         true,
@@ -129,8 +135,8 @@ public static class OutgoingEffectPackets
         e.Serial,
         Serial.Zero,
         itemID,
-        e.Location,
-        e.Location,
+        e,
+        e,
         speed,
         duration,
         true,
@@ -156,8 +162,8 @@ public static class OutgoingEffectPackets
         from.Serial,
         to.Serial,
         itemID,
-        from.Location,
-        to.Location,
+        from,
+        to,
         speed,
         duration,
         fixedDirection,
@@ -205,6 +211,24 @@ public static class OutgoingEffectPackets
         writer.Write(renderMode);
     }
 
+    // An effect broadcast reuses the same buffer for every viewer. Resolve
+    // the frame only while filling it, just like the particle packet path.
+    private static void CreateHuedEffect(
+        Span<byte> buffer, EffectType type, Serial from, Serial to, int itemID,
+        IEntity source, IEntity destination, int speed, int duration, bool fixedDirection,
+        bool explode, int hue, int renderMode
+    )
+    {
+        if (buffer[0] != 0)
+        {
+            return;
+        }
+
+        var start = source.InteractionLocation();
+        var end = source == destination ? start : destination.InteractionLocation();
+        CreateHuedEffect(buffer, type, from, to, itemID, start, end, speed, duration, fixedDirection, explode, hue, renderMode);
+    }
+
     public static void CreateTargetHuedEffect(
         Span<byte> buffer,
         IEntity e, int itemID, int speed, int duration, int hue, int renderMode
@@ -214,8 +238,8 @@ public static class OutgoingEffectPackets
         e.Serial,
         Serial.Zero,
         itemID,
-        e.Location,
-        e.Location,
+        e,
+        e,
         speed,
         duration,
         true,
@@ -253,8 +277,8 @@ public static class OutgoingEffectPackets
         from.Serial,
         to.Serial,
         itemID,
-        from.Location,
-        to.Location,
+        from,
+        to,
         speed,
         duration,
         fixedDirection,
@@ -309,8 +333,8 @@ public static class OutgoingEffectPackets
         target.Serial,
         Serial.Zero,
         0,
-        target.Location,
-        target.Location,
+        target,
+        target,
         0,
         0,
         false,
