@@ -9,11 +9,13 @@ namespace Uohd.BedPose
         {
             switch (graphic)
             {
-                case 0x0A5D: case 0x0A62: case 0x0A78: case 0x0A79:
-                case 0x0A7C: case 0x0A7D: case 0x0A8C: case 0x0A8D:
+                case 0x0A5D: case 0x0A62: case 0x0A69: case 0x0A6A: case 0x0A6B:
+                case 0x0A78: case 0x0A79:
+                case 0x0A7B: case 0x0A7C: case 0x0A7D: case 0x0A8C: case 0x0A8D:
                 case 0x0A90: case 0x0A91: case 0x304C: case 0x304D:
                     alongX = true; return true;
-                case 0x0A5C: case 0x0A63: case 0x0A7E: case 0x0A7F:
+                case 0x0A5C: case 0x0A63: case 0x0A66: case 0x0A68:
+                case 0x0A7E: case 0x0A7F:
                 case 0x0A82: case 0x0A83:
                 case 0x0DB0: case 0x0DB1: case 0x0DB4: case 0x0DB5:
                 case 0x3050: case 0x3051:
@@ -26,8 +28,8 @@ namespace Uohd.BedPose
         {
             switch (graphic)
             {
-                case 0x0A62: case 0x304C: // Single East foot
-                case 0x0A5C: case 0x3050: // Single South foot
+                case 0x0A62: case 0x0A6B: case 0x304C: // Single East foot
+                case 0x0A5C: case 0x0A68: case 0x3050: // Single South foot
                 case 0x0A79: case 0x0A78: // Double East foot
                 case 0x0A7F: case 0x0A7E: // Double South foot
                 case 0x0A8D: case 0x0A8C: // Unmade East foot
@@ -45,11 +47,11 @@ namespace Uohd.BedPose
             fineX = fineY = 0;
             switch (graphic)
             {
-                case 0x0A5D: case 0x304D: fineX = 11; break;
-                case 0x0A62: case 0x304C: fineX = -11; break;
-                case 0x0A63: case 0x3051: fineY = 11; break;
-                case 0x0A5C: case 0x3050: fineY = -11; break;
-                case 0x0A7D: case 0x0A83: case 0x0A91: case 0x0DB5:
+                case 0x0A5D: case 0x0A69: case 0x0A6A: case 0x304D: fineX = 11; break;
+                case 0x0A62: case 0x0A6B: case 0x304C: fineX = -11; break;
+                case 0x0A63: case 0x0A66: case 0x3051: fineY = 11; break;
+                case 0x0A5C: case 0x0A68: case 0x3050: fineY = -11; break;
+                case 0x0A7B: case 0x0A7D: case 0x0A83: case 0x0A91: case 0x0DB5:
                     fineX = fineY = 11; break;
                 case 0x0A7C: case 0x0A7F: case 0x0A90: case 0x0DB1:
                     fineX = 11; fineY = -11; break;

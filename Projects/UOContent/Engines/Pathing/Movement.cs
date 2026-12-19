@@ -142,22 +142,23 @@ public class MovementImpl : IMovementImpl
 
         GetStartZ(m, map, loc, itemsStart, canSwim, playerSwimming, out var startZ, out var startTop);
 
-        var moveIsOk = Check(map, m, itemsForward, mobsForward, xForward, yForward, startTop, startZ, canSwim, playerSwimming, out newZ);
+        int? waterZ = playerSwimming ? loc.Z : null;
+        var moveIsOk = Check(map, m, itemsForward, mobsForward, xForward, yForward, startTop, startZ, canSwim, waterZ, out newZ);
 
         if (moveIsOk && checkDiagonals)
         {
             if (m.Player && m.AccessLevel < AccessLevel.GameMaster)
             {
-                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, canSwim, playerSwimming, out _) ||
-                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, canSwim, playerSwimming, out _))
+                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, canSwim, waterZ, out _) ||
+                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, canSwim, waterZ, out _))
                 {
                     moveIsOk = false;
                 }
             }
             else
             {
-                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, canSwim, playerSwimming, out _) &&
-                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, canSwim, playerSwimming, out _))
+                if (!Check(map, m, itemsLeft, mobsLeft, xLeft, yLeft, startTop, startZ, canSwim, waterZ, out _) &&
+                    !Check(map, m, itemsRight, mobsRight, xRight, yRight, startTop, startZ, canSwim, waterZ, out _))
                 {
                     moveIsOk = false;
                 }
@@ -257,7 +258,7 @@ public class MovementImpl : IMovementImpl
         int startTop,
         int startZ,
         bool canSwim,
-        bool playerSwimming,
+        int? waterZ,
         out int newZ
     )
     {
@@ -270,6 +271,7 @@ public class MovementImpl : IMovementImpl
 
         // Impassable + swim on water is ok, otherwise block if cannot walk or impassable
         var landBlocks = (cantWalk || impassable) && !(impassable && canSwim && (flags & TileFlag.Wet) != 0);
+        var playerSwimming = waterZ.HasValue;
         var wetSupportOverSeabed = playerSwimming && impassable && (flags & TileFlag.Wet) == 0;
 
         var considerLand = !landTile.Ignored;
@@ -456,7 +458,9 @@ public class MovementImpl : IMovementImpl
             }
         }
 
-        if (!considerLand || landBlocks || stepTop < landZ)
+        var climbBank = waterZ.HasValue && (flags & TileFlag.Wet) == 0 &&
+            Uohd.Movement.SwimPace.CanClimbBank(waterZ.Value, landCenter);
+        if (!considerLand || landBlocks || (stepTop < landZ && !climbBank))
         {
             return moveIsOk;
         }

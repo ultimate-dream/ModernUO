@@ -95,14 +95,21 @@ public class BedPoseIntegrationTests : IDisposable
         lateState.Mobile = null;
     }
 
-    [Fact]
-    public void StaticBedRequestBroadcastsAndSynchronizesLateVisibility()
+    [Theory]
+    [InlineData(BedGraphic)]
+    [InlineData(0x0A66)]
+    [InlineData(0x0A68)]
+    [InlineData(0x0A69)]
+    [InlineData(0x0A6A)]
+    [InlineData(0x0A6B)]
+    [InlineData(0x0A7B)]
+    public void StaticBedRequestBroadcastsAndSynchronizesLateVisibility(ushort graphic)
     {
         using var terrain = TestTerrain.Scope();
-        TestTerrain.AddStatic(_actor.X, _actor.Y, BedGraphic, (sbyte)_actor.Z);
-        var request = BedWire.LieMessage(true, 0, 0, BedGraphic, (ushort)_actor.X, (ushort)_actor.Y,
+        TestTerrain.AddStatic(_actor.X, _actor.Y, graphic, (sbyte)_actor.Z);
+        var request = BedWire.LieMessage(true, 0, 0, graphic, (ushort)_actor.X, (ushort)_actor.Y,
             (sbyte)_actor.Z, 0, 0);
-        var expected = BedWire.LieMessage(false, (uint)_actor.Serial, 0, BedGraphic, (ushort)_actor.X,
+        var expected = BedWire.LieMessage(false, (uint)_actor.Serial, 0, graphic, (ushort)_actor.X,
             (ushort)_actor.Y, (sbyte)_actor.Z, 0, 0);
         Request(request);
         Assert.True(Contains(_observerState, expected));

@@ -154,7 +154,7 @@ namespace Uohd.Physics
                     int? walkZ = GetJumpLandZ(terrain, target);
                     long floor = SpherePhysics.GroundAt(terrain, endX * SpherePhysics.FineUnit,
                         endY * SpherePhysics.FineUnit, SpherePhysics.ZToQ(start.Z), walkZ,
-                        stepUpZ: SpherePhysics.QToZ(maxRise - 1));
+                        stepUpZ: SpherePhysics.QToZ(maxRise - 1), jumpLanding: true);
                     endZ = SpherePhysics.QToZ(floor + SpherePhysics.ZToQ(1) / 2);
                 }
                 if (endZ < sbyte.MinValue || endZ > sbyte.MaxValue || SpherePhysics.ZToQ(endZ - start.Z) >= maxRise ||
@@ -210,20 +210,10 @@ namespace Uohd.Physics
         public static bool IsJumpAction(int action) => (action >= StandingAction && action <= LandingAction) ||
             (action >= WalkTakeoffAction && action <= HorseRunAction);
 
-        // Mount items (the rider's Mount layer) that may jump: the four horses and the horse-shaped
-        // nightmares and dark steed, which the client draws with the horse model and its jump clips.
-        // Other mounts keep the old rule (no jumping while mounted).
-        public static bool IsJumpingMount(int itemId)
-        {
-            switch (itemId)
-            {
-                case 0x3E9F: case 0x3EA0: case 0x3EA1: case 0x3EA2:
-                case 0x3EA7: case 0x3EA9: case 0x3EB5: case 0x3EB6: case 0x3EB7:
-                    return true;
-                default:
-                    return false;
-            }
-        }
+        // Called only for an equipped mount. The boat helm shares its layer.
+        // Jump eligibility is independent of which animations a client has.
+        public static bool IsJumpingMount(int itemId) =>
+            itemId > 0 && itemId < ushort.MaxValue && itemId != 0x3E96;
 
         public static string Request(bool moving) => moving ? "jumpf" : "jump";
         public static string Request(int tileX, int tileY) =>

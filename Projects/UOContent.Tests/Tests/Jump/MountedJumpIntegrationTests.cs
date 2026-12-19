@@ -102,10 +102,18 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         }
     }
 
-    private void MountHorse(int body, int itemId)
+    private void EquipMount(int body, int itemId)
     {
-        var horse = _world.Track(new Horse { Body = body, ItemID = itemId });
-        horse.Rider = _rider;
+        BaseMount mount = itemId switch
+        {
+            0x3EA3 => new DesertOstard(),
+            0x3EA4 => new FrenziedOstard(),
+            0x3EA5 => new ForestOstard(),
+            0x3EA6 => new RidableLlama(),
+            0x3EBC => new Beetle(),
+            _ => new Horse { Body = body, ItemID = itemId }
+        };
+        _world.Track(mount).Rider = _rider;
         Assert.True(_rider.Mounted);
         Assert.Equal(itemId, _rider.FindItemOnLayer(Layer.Mount).ItemID);
     }
@@ -150,11 +158,18 @@ public sealed class MountedJumpIntegrationTests : IDisposable
     [InlineData(226, 0x3EA0, true)]
     [InlineData(228, 0x3EA1, true)]
     [InlineData(204, 0x3EA2, true)]
+    [InlineData(210, 0x3EA3, false)]
+    [InlineData(210, 0x3EA3, true)]
+    [InlineData(218, 0x3EA4, true)]
+    [InlineData(219, 0x3EA5, true)]
+    [InlineData(220, 0x3EA6, false)]
+    [InlineData(220, 0x3EA6, true)]
+    [InlineData(0x317, 0x3EBC, true)]
     public void AcceptedJumpBroadcastsAndCompletesAuthoritativeLanding(int body, int mountTile, bool moving)
     {
         if (mountTile != 0)
         {
-            MountHorse(body, mountTile);
+            EquipMount(body, mountTile);
         }
 
         var original = _rider.Location;
@@ -162,6 +177,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         var jump = ReadOwnerJump();
         Assert.True(jump.Ticks > 0, "The server denied the jump.");
         Assert.Equal(moving, jump.Moving);
+        Assert.Equal(mountTile != 0, jump.Mounted);
         Assert.True(ObserverReceived(jump), "The nearby observer did not receive the same playback.");
         Assert.Equal(original, _rider.Location);
 
@@ -178,11 +194,9 @@ public sealed class MountedJumpIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void UnsupportedMountSendsRejectionOnlyToRequester()
+    public void BoatHelmGraphicSendsRejectionOnlyToRequester()
     {
-        var llama = _world.Track(new RidableLlama());
-        llama.Rider = _rider;
-        Assert.True(_rider.Mounted);
+        EquipMount(200, 0x3E96);
         Request(JumpWire.Request(false));
 
         var jump = ReadOwnerJump();
@@ -201,7 +215,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
     {
         if (mounted)
         {
-            MountHorse(200, 0x3E9F);
+            EquipMount(200, 0x3E9F);
         }
         _rider.Direction = Direction.East;
         var direction = Direction.East | (running ? Direction.Running : 0);
@@ -242,7 +256,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
     [Fact]
     public void ARunningHorseCannotJumpOverAWall()
     {
-        MountHorse(200, 0x3E9F);
+        EquipMount(200, 0x3E9F);
         _rider.Direction = Direction.East | Direction.Running;
         var wall = _world.TrackItem(new Item(TestTiles.Wall) { Movable = false });
         wall.MoveToWorld(new Point3D(StartX + 1, StartY, _rider.Z), _rider.Map);
@@ -267,7 +281,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         _rider.MoveToWorld(new Point3D(StartX, StartY, balconyZ), _rider.Map);
         if (mounted)
         {
-            MountHorse(200, 0x3E9F);
+            EquipMount(200, 0x3E9F);
         }
         _rider.Direction = Direction.East | Direction.Running;
         int initialHits = _rider.Hits;
@@ -286,6 +300,90 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         Assert.True(TimerWheelScope.RunUntil(() => _rider.Location == destination, jump.LandingMs + 20));
         Assert.Equal(initialHits - 5, _rider.Hits);
         Assert.Equal(mounted, _rider.Mounted);
+    }
+
+    // The pathfinding prefab has 20-Z walls. Give this boat a low rail and
+    // walkable planks three Z above its waterline, like the sailing multis.
+    private sealed class BoardingBoat : Server.Multis.SmallBoat
+    {
+        private static readonly MultiComponentList Deck = new([
+            new MultiTileEntry(TestTiles.LowFence, -2, 0, 0, TileFlag.Background),
+            new MultiTileEntry(TestTiles.Floor, -1, 0, 3, TileFlag.Background),
+            new MultiTileEntry(TestTiles.Floor, 0, 0, 3, TileFlag.Background),
+            new MultiTileEntry(TestTiles.Floor, 1, 0, 3, TileFlag.Background),
+            new MultiTileEntry(TestTiles.Floor, -1, 1, 3, TileFlag.Background)
+        ]);
+
+        public override MultiComponentList Components => Deck;
+    }
+
+    [Theory]
+    [InlineData(false, false, 0)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    [InlineData(false, false, 1)]
+    [InlineData(false, false, -1)]
+    public void BoardOverTheRailOnlyIfTheDeckStillSupportsTheLanding(bool mounted, bool forward, int boatShift)
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(StartX - 2, StartY - 6, 10, 13), TestTiles.SeaWater, -5);
+        TestTerrain.AddStatic(StartX, StartY, TestTiles.Floor, -2);
+        _rider.MoveToWorld(new Point3D(StartX, StartY, -2), _rider.Map);
+        var boat = _world.TrackItem(new BoardingBoat());
+        boat.MoveToWorld(new Point3D(StartX + 3, StartY, -5), _rider.Map);
+        boat.UpdateComponents();
+        if (mounted)
+        {
+            EquipMount(200, 0x3E9F);
+        }
+        _rider.Direction = Direction.East | Direction.Running;
+        Request(forward ? JumpWire.Request(true) : JumpWire.Request(StartX + 2, StartY));
+        var jump = ReadOwnerJump();
+        Assert.True(jump.ValidTiming);
+        Assert.Equal(-2, jump.End.Z);
+        Assert.Equal(StartX + (forward ? 3 : 2), jump.End.TileX);
+        Assert.True(ObserverReceived(jump));
+
+        TimerWheelScope.RunFor(100);
+        if (boatShift != 0)
+        {
+            Assert.True(boat.Move(boatShift > 0 ? Direction.South : Direction.North, 1, 1, false));
+        }
+        TimerWheelScope.RunFor(jump.LandingMs);
+        // North leaves another plank under the target. South leaves open water.
+        Assert.Equal(boatShift > 0 ? StartX : jump.End.TileX, _rider.X);
+        Assert.Equal(-2, _rider.Z);
+        Assert.Equal(mounted, _rider.Mounted);
+        Assert.True(boat.Move(Direction.South, 1, 1, false));
+        Assert.Equal(boatShift > 0 ? StartY : StartY + 1, _rider.Y);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ShoreAndBoatDeckPermitJumpsInBothDirectionsUnlessBlocked(bool ashore, bool blocked)
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(StartX - 2, StartY - 2, 10, 5), TestTiles.SeaWater, -5);
+        TestTerrain.FillLand(new Rectangle2D(StartX - 1, StartY, 3, 2), TestTiles.Grass, 0);
+        var boat = _world.TrackItem(new BoardingBoat());
+        boat.MoveToWorld(new Point3D(StartX + 3, StartY, -5), _rider.Map);
+        boat.UpdateComponents();
+        var shore = new Point3D(StartX, StartY, 0);
+        var deck = new Point3D(StartX + 2, StartY, -2);
+        if (blocked)
+        {
+            TestTerrain.AddStatic(StartX + 1, StartY, TestTiles.Wall, 0);
+        }
+        _rider.MoveToWorld(ashore ? deck : shore, _rider.Map);
+        _rider.Direction = (ashore ? Direction.West : Direction.East) | Direction.Running;
+        var target = ashore ? shore : deck;
+        Request(JumpWire.Request(target.X, target.Y));
+        var jump = ReadOwnerJump();
+        Assert.Equal(!blocked, jump.ValidTiming);
+        TimerWheelScope.RunFor(jump.LandingMs + 20);
+        Assert.Equal(blocked ? shore : target, _rider.Location);
     }
 
     [Theory]
@@ -309,7 +407,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         _rider.MoveToWorld(new Point3D(StartX, StartY, deckZ), _rider.Map);
         if (mounted)
         {
-            MountHorse(200, 0x3E9F);
+            EquipMount(200, 0x3E9F);
         }
 
         _rider.Direction = Direction.East | Direction.Running;
@@ -326,6 +424,72 @@ public sealed class MountedJumpIntegrationTests : IDisposable
 
         TimerWheelScope.RunFor(jump.LandingMs + 20);
         Assert.Equal(new Point3D(StartX + (moving ? 2 : 0), StartY, deckZ), _rider.Location);
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(6, true)]
+    [InlineData(7, false)]
+    public void SwimmingCanReachAHigherNaturalBank(int rise, bool allowed)
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(StartX, StartY, 3, 2), TestTiles.Grass, (sbyte)(rise - 5));
+        TestTerrain.SetLand(StartX, StartY, TestTiles.SeaWater, -5);
+        _rider.MoveToWorld(new Point3D(StartX, StartY, -5), _rider.Map);
+
+        Assert.Equal(allowed, _rider.CheckMovement(Direction.East, out var z));
+        if (allowed)
+        {
+            Assert.Equal(rise - 5, z);
+        }
+    }
+
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(7, false)]
+    public void BankReachUsesTheSlopeCenterAboveStaticWater(int rise, bool allowed)
+    {
+        using var terrain = TestTerrain.Scope();
+        // A static water surface over the seabed. Both banks have a low
+        // edge three units above water, but only one has a reachable center.
+        TestTerrain.FillLand(new Rectangle2D(StartX, StartY, 3, 2), TestTiles.Grass, -2);
+        TestTerrain.SetLand(StartX, StartY, TestTiles.RockLand, -10);
+        TestTerrain.AddStatic(StartX, StartY, TestTiles.Water, -5);
+        TestTerrain.FillLand(new Rectangle2D(StartX + 2, StartY, 1, 2), TestTiles.Grass, (sbyte)(2 * rise - 8));
+        _rider.MoveToWorld(new Point3D(StartX, StartY, -5), _rider.Map);
+
+        Assert.Equal(allowed, _rider.CheckMovement(Direction.East, out var z));
+        if (allowed)
+        {
+            Assert.Equal(rise - 5, z);
+        }
+    }
+
+    [Fact]
+    public void SwimmerCannotUseBankReachToClimbAnElevatedDeck()
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(StartX, StartY, 3, 2), TestTiles.SeaWater, -5);
+        TestTerrain.AddStatic(StartX + 1, StartY, TestTiles.Floor, 0);
+        _rider.MoveToWorld(new Point3D(StartX, StartY, -5), _rider.Map);
+        Assert.False(_rider.CheckMovement(Direction.East, out _));
+    }
+
+    [Theory]
+    [InlineData(TestTiles.Grass, TestTiles.Wall)]
+    [InlineData(TestTiles.RockLand, 0)]
+    [InlineData(TestTiles.SeaWater, 0)]
+    public void ShoreReachDoesNotBypassBlockedBanksOrRaiseWaterSteps(short land, ushort obstruction)
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(StartX, StartY, 3, 2), land, 0);
+        TestTerrain.SetLand(StartX, StartY, TestTiles.SeaWater, -5);
+        if (obstruction != 0)
+        {
+            TestTerrain.AddStatic(StartX + 1, StartY, obstruction, 0);
+        }
+        _rider.MoveToWorld(new Point3D(StartX, StartY, -5), _rider.Map);
+        Assert.False(_rider.CheckMovement(Direction.East, out _));
     }
 
     [Theory]
@@ -358,7 +522,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         TestTerrain.AddStatic(StartX + 1, StartY, TestTiles.Bridge, (sbyte)(_rider.Z + rise - 1));
         if (mounted)
         {
-            MountHorse(200, 0x3E9F);
+            EquipMount(200, 0x3E9F);
         }
 
         Request(JumpWire.Request(StartX + 1, StartY));
@@ -381,7 +545,7 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         TestTerrain.AddStatic(StartX + 2, StartY, TestTiles.Water, 2);
         if (mounted)
         {
-            MountHorse(200, 0x3E9F);
+            EquipMount(200, 0x3E9F);
         }
 
         _rider.Direction = Direction.East | Direction.Running;
