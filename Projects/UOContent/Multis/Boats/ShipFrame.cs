@@ -7,13 +7,13 @@ namespace Uohd.Ships
     public enum Helm : byte
     {
         Hello, Open, Sit, Stand, Raise, Lower, Stop, Forward, Backward, Port, Starboard,
-        Left, Right, Manual, Aim, Rename
+        Left, Right, Manual, Aim, Rename, ReadName, SetName
     }
 
     [Flags]
     public enum ShipFlags : byte
     {
-        Active = 1, Anchored = 2, Moving = 4, Open = 8, Enabled = 16
+        Active = 1, Anchored = 2, Moving = 4, Open = 8, Enabled = 16, Name = 32
     }
 
     // Map coordinates increase east and south. Heading is clockwise in tenths
@@ -238,6 +238,8 @@ namespace Uohd.Ships
         // Standard gump type, independent of the shard's class-name hash.
         public const int StandardHelmGump = 0x554F484D; // UOHM
         public const int RequestSize = 13, Header = 27, MaxMembers = 2048;
+        public const int MaxName = 40;
+        public string ShipName;
         public uint Boat, Tiller, Pilot;
         public ShipFlags Flags;
         public ushort X, Y, Heading;
@@ -279,13 +281,26 @@ namespace Uohd.Ships
             return b;
         }
 
+        // Names use a separate exchange so regular movement frames stay fixed.
+        public static byte[] NamePacket(uint tiller, string name, bool reply = false)
+        {
+            int length = Math.Min(name.Length, MaxName);
+            if (length > 0 && char.IsHighSurrogate(name[length - 1])) length--;
+            var b = Packet(RequestSize + 2 * length, reply ? (byte)ShipFlags.Name : (byte)Helm.SetName, tiller);
+            Put(b, 11, length);
+            for (int i = 0; i < length; i++) Put(b, RequestSize + 2 * i, name[i]);
+            return b;
+        }
+
         public static bool Valid(Helm op, int value) =>
+            op == Helm.SetName ? value >= 0 && value <= MaxName :
             op == Helm.Aim ? value >= 0 && value < 3600 :
             op == Helm.Manual ? value >= 0 && value < 9 :
-            (op < Helm.Manual || op == Helm.Rename) && value == 0;
+            (op < Helm.Manual || op == Helm.Rename || op == Helm.ReadName) && value == 0;
 
         public byte[] Encode()
         {
+            if (Flags == ShipFlags.Name) return NamePacket(Tiller, ShipName ?? "", true);
             if (Members.Count > MaxMembers)
             {
                 throw new InvalidOperationException();
@@ -311,6 +326,16 @@ namespace Uohd.Ships
 
         public static ShipSnapshot Decode(byte[] payload)
         {
+            if (payload.Length >= 8 && payload[0] == Version && payload[1] == (byte)ShipFlags.Name)
+            {
+                int length = Get(payload, 6);
+                if (length > MaxName || payload.Length != 8 + 2 * length) return null;
+                return new ShipSnapshot
+                {
+                    Flags = ShipFlags.Name, Tiller = Id(payload, 2),
+                    ShipName = System.Text.Encoding.BigEndianUnicode.GetString(payload, 8, 2 * length)
+                };
+            }
             if (payload.Length < Header || payload[0] != Version)
             {
                 return null;

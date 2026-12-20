@@ -224,22 +224,45 @@ namespace Server.Multis
 #if NET10_0_OR_GREATER
         private static void Receive(NetState state, SpanReader reader)
         {
-            if (reader.Remaining == ShipSnapshot.RequestSize - 5 && reader.ReadByte() == ShipSnapshot.Version)
-            {
-                Request(state.Mobile, (Helm)reader.ReadByte(), (Serial)reader.ReadUInt32(), reader.ReadUInt16());
-            }
-        }
-
-        private static void Send(Mobile m, ShipSnapshot snapshot) => m.NetState?.Send(snapshot.Encode());
+            int extra = reader.Remaining - (ShipSnapshot.RequestSize - 5);
 #else
         private static void Receive(NetState state, PacketReader reader)
         {
-            if (reader.Size == ShipSnapshot.RequestSize && reader.ReadByte() == ShipSnapshot.Version)
+            int extra = reader.Size - ShipSnapshot.RequestSize;
+#endif
+            if (extra < 0 || reader.ReadByte() != ShipSnapshot.Version) return;
+            var op = (Helm)reader.ReadByte();
+#if NET10_0_OR_GREATER
+            var serial = (Serial)reader.ReadUInt32();
+#else
+            var serial = (Serial)reader.ReadInt32();
+#endif
+            int value = reader.ReadUInt16();
+            if (op != Helm.SetName)
             {
-                Request(state.Mobile, (Helm)reader.ReadByte(), (Serial)reader.ReadInt32(), reader.ReadUInt16());
+                if (extra == 0) Request(state.Mobile, op, serial, value);
+                return;
             }
+            if (!ShipSnapshot.Valid(op, value) || extra != value * 2) return;
+            var chars = new char[value];
+            for (int i = 0; i < value; i++)
+            {
+                chars[i] = (char)reader.ReadUInt16();
+                if (char.IsControl(chars[i])) return;
+            }
+            string name = new string(chars);
+            for (int i = 0; i < name.Length; i++)
+            {
+                if (!char.IsSurrogate(name[i])) continue;
+                if (!char.IsSurrogatePair(name, i)) return;
+                i++;
+            }
+            Request(state.Mobile, op, serial, value, name);
         }
 
+#if NET10_0_OR_GREATER
+        private static void Send(Mobile m, ShipSnapshot snapshot) => m.NetState?.Send(snapshot.Encode());
+#else
         private sealed class FramePacket : Packet
         {
             public FramePacket(byte[] bytes) : base(0xBF)
@@ -498,7 +521,7 @@ namespace Server.Multis
                 // standard helm can follow it through cardinal turns.
                 AddGroup((int)helm.Serial.Value);
                 AddBackground(0, 0, 316, 246, 5054);
-                AddLabel(22, 15, 0x481, "Ship's helm");
+                AddTextEntry(22, 15, 137, 24, 0x481, 1, boat.ShipName ?? "", ShipSnapshot.MaxName);
                 AddLabel(166, 15, 0x35, boat.Anchored ? "At anchor" : boat.IsMoving ? "Under way" : "Stopped");
                 Order(22, 48, Helm.Forward, "Forward");
                 Order(166, 48, Helm.Backward, "Backward");
@@ -506,10 +529,9 @@ namespace Server.Multis
                 Order(166, 80, Helm.Starboard, "Starboard");
                 Order(22, 112, Helm.Left, "Turn left");
                 Order(166, 112, Helm.Right, "Turn right");
-                Order(22, 144, Helm.Raise, "Raise anchor");
-                Order(166, 144, Helm.Lower, "Drop anchor");
-                Order(22, 176, Helm.Stop, "Stop");
-                Order(166, 176, Helm.Rename, "Rename ship");
+                Order(22, 144, boat.Anchored ? Helm.Raise : Helm.Lower, boat.Anchored ? "Raise anchor" : "Drop anchor");
+                Order(166, 144, Helm.Stop, "Stop");
+                Order(22, 176, Helm.Rename, "Save name");
                 AddLabel(22, 207, 0x481, Enabled ? "Standard ship controls" : "Subtile sailing is off");
             }
 
@@ -534,7 +556,17 @@ namespace Server.Multis
                 var order = (Helm)info.ButtonID;
                 if (order == Helm.Rename)
                 {
-                    boat.BeginRename(m);
+#if NET10_0_OR_GREATER
+                    var name = info.GetTextEntry(1);
+#else
+                    var name = info.GetTextEntry(1)?.Text;
+#endif
+                    if (name == null) boat.BeginRename(m);
+                    else
+                    {
+                        boat.EndRename(m, name);
+                        Open(m, _helm);
+                    }
                     return;
                 }
                 if (order < Helm.Raise || order > Helm.Right)
@@ -571,7 +603,7 @@ namespace Server.Multis
             }
         }
 
-        private static void Request(Mobile m, Helm op, Serial serial, int value)
+        private static void Request(Mobile m, Helm op, Serial serial, int value, string name = null)
         {
             if (m == null || !ShipSnapshot.Valid(op, value))
             {
@@ -612,6 +644,12 @@ namespace Server.Multis
             }
             if (!CanUse(m, tiller) || ship == null)
             {
+                return;
+            }
+            if (op == Helm.ReadName || op == Helm.SetName)
+            {
+                if (op == Helm.SetName) boat.EndRename(m, name);
+                Send(m, new ShipSnapshot { Flags = ShipFlags.Name, Tiller = (uint)serial.Value, ShipName = boat.ShipName });
                 return;
             }
             if (op == Helm.Rename)

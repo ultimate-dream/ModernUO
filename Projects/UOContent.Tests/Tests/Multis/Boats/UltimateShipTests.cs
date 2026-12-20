@@ -47,17 +47,23 @@ public class UltimateShipTests
         owner.MoveToWorld(new Point3D(boat.X, boat.Y, boat.Z + 3), boat.Map);
         boat.Owner = owner;
 
-        void Press(Helm order)
+        void Press(Helm order, string name = null)
         {
             var panel = Assert.IsType<ShipController.BoatControlsGump>(owner.FindGump<ShipController.BoatControlsGump>());
             Assert.Equal(ShipSnapshot.StandardHelmGump, panel.TypeID);
-            Span<byte> response = stackalloc byte[20];
+            Span<byte> response = stackalloc byte[name == null ? 20 : 24 + name.Length * 2];
             var writer = new SpanWriter(response);
             writer.Write(panel.Serial);
             writer.Write(panel.TypeID);
             writer.Write((int)order);
             writer.Write(0); // switches
-            writer.Write(0); // text entries
+            writer.Write(name == null ? 0 : 1);
+            if (name != null)
+            {
+                writer.Write((ushort)1);
+                writer.Write((ushort)name.Length);
+                foreach (char c in name) writer.Write((ushort)c);
+            }
             GumpSystem.DisplayGumpResponse(state, new SpanReader(response));
         }
 
@@ -67,6 +73,9 @@ public class UltimateShipTests
             Assert.Null(owner.Prompt);
             Press(Helm.Lower);
             Assert.True(boat.Anchored);
+            Assert.Null(owner.Prompt);
+            Press(Helm.Rename, "Gull");
+            Assert.Equal("Gull", boat.ShipName);
             Assert.Null(owner.Prompt);
             Press(Helm.Rename);
             Assert.IsType<RenameBoatPrompt>(owner.Prompt).OnResponse(owner, "Sea Lark");
@@ -124,6 +133,31 @@ public class UltimateShipTests
             state.Mobile = null;
         }
     }
+
+    [Fact]
+    public void InlineNameEditsReturnTheAuthoritativeNameAndRespectOwnership() => WithSpeaker((boat, speaker, _) =>
+    {
+        void Send(byte[] packet) =>
+            IncomingExtendedCommandPackets.ExtendedCommand(speaker.NetState, new SpanReader(packet.AsSpan(3)));
+
+        uint tiller = (uint)boat.TillerMan.Serial;
+        Send(ShipSnapshot.Request(Helm.Open, tiller));
+        Send(ShipSnapshot.Request(Helm.ReadName, tiller));
+        Assert.Equal("", LastFrame(speaker).ShipName);
+        Send(ShipSnapshot.NamePacket(tiller, "Not mine"));
+        Assert.Equal("", LastFrame(speaker).ShipName);
+        boat.Owner = speaker;
+        Send(ShipSnapshot.NamePacket(tiller, "Étoile"));
+        Assert.Equal("Étoile", boat.ShipName);
+        Assert.Equal("Étoile", LastFrame(speaker).ShipName);
+        Assert.Null(speaker.Prompt);
+        var invalid = ShipSnapshot.NamePacket(tiller, "invalid");
+        invalid[12]++;
+        Send(invalid);
+        Assert.Equal("Étoile", boat.ShipName);
+        Send(ShipSnapshot.NamePacket(tiller, ""));
+        Assert.True(string.IsNullOrEmpty(boat.ShipName));
+    });
 
     private static ShipSnapshot LastFrame(Mobile speaker)
     {
