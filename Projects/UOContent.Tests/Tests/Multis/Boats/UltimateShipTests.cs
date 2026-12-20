@@ -582,6 +582,61 @@ public class UltimateShipTests
     });
 
     [Fact]
+    public void DoubleClickTogglesTheHelmAndOppositeInputBrakesWithoutReversing() => WithSpeaker((boat, pilot, _) =>
+    {
+        void Request(Helm op, int value = 0) => IncomingExtendedCommandPackets.ExtendedCommand(
+            pilot.NetState, new SpanReader(ShipSnapshot.Request(op, (uint)boat.TillerMan.Serial, value).AsSpan(3)));
+
+        var old = pilot.Location;
+        pilot.MoveToWorld(new Point3D(boat.X, boat.TillerMan.Y - 1, pilot.Z), boat.Map);
+        Assert.False(boat.TillerMan.HandlesOnMovement);
+        Request(Helm.Open);
+        Assert.Equal(0u, LastFrame(pilot).Pilot);
+        boat.TillerMan.OnDoubleClick(pilot);
+        Assert.Equal((uint)pilot.Serial, LastFrame(pilot).Pilot);
+        Request(Helm.Open);
+        Assert.Equal((uint)pilot.Serial, LastFrame(pilot).Pilot);
+        Request(Helm.Manual, 7);
+        TimerWheelScope.RunFor(200);
+        Request(Helm.Manual, 5);
+        TimerWheelScope.RunFor(200);
+        Request(Helm.Manual, 4);
+        TimerWheelScope.RunFor(200);
+        var heading = LastFrame(pilot).Heading;
+        Assert.InRange(heading, 1, 200);
+        Assert.True(boat.Y < old.Y);
+        Request(Helm.Left);
+        TimerWheelScope.RunFor(400);
+        Assert.Equal(heading - ShipFrame.TurnStep, LastFrame(pilot).Heading);
+        Assert.True(boat.IsMoving);
+        Request(Helm.Manual, 8);
+        Request(Helm.Manual, 7);
+        TimerWheelScope.RunFor(300);
+        Assert.Equal(heading, LastFrame(pilot).Heading);
+        Assert.True(boat.IsMoving);
+        Request(Helm.Manual, 1);
+        TimerWheelScope.RunFor(200);
+        Assert.True(boat.IsMoving);
+        Request(Helm.Manual, 1);
+        TimerWheelScope.RunFor(400);
+        Request(Helm.Manual, 1);
+        Assert.False(boat.IsMoving);
+        Request(Helm.Manual, 4);
+        Request(Helm.Manual, 1);
+        Assert.True(boat.IsMoving);
+        Request(Helm.Manual, 7);
+        TimerWheelScope.RunFor(500);
+        Assert.False(boat.IsMoving);
+        Request(Helm.Manual, 4);
+        Request(Helm.Manual, 7);
+        Assert.True(boat.IsMoving);
+        Request(Helm.Lower);
+        Assert.False(boat.IsMoving);
+        boat.TillerMan.OnDoubleClick(pilot);
+        Assert.Equal(0u, LastFrame(pilot).Pilot);
+    });
+
+    [Fact]
     public void ToggleBoardCompeteSteerStandAndDisconnect()
     {
         using var clock = new TimerWheelScope();
@@ -688,6 +743,8 @@ public class UltimateShipTests
             Assert.Equal(horse.Location, horse.Home);
             Assert.Equal(boat.Y + 1, horse.Y);
             TimerWheelScope.RunFor(1400);
+            Assert.True(boat.IsMoving);
+            Request(a, Helm.Stop);
             Assert.False(boat.IsMoving);
             var stopped = boat.Location;
             TimerWheelScope.RunFor(700);
@@ -697,8 +754,12 @@ public class UltimateShipTests
             Request(a, Helm.Forward);
             passenger.DoSpeech("stop", [0x4F], MessageType.Regular, 0x3B2);
             Assert.True(ShipController.UnderWay(boat));
-            Request(a, Helm.Right);
-            TimerWheelScope.RunFor(2500);
+            for (var i = 0; i < 20; i++)
+            {
+                Request(a, Helm.Right);
+                TimerWheelScope.RunFor(ShipFrame.TickMs);
+            }
+            TimerWheelScope.RunFor(500);
             Assert.Equal(Direction.East, boat.Facing);
             Assert.True(boat.X > stopped.X);
             Assert.Equal(boat.X, passenger.X);
@@ -711,6 +772,7 @@ public class UltimateShipTests
             Assert.True(Blocked(captain));
             stopped = boat.Location;
             Request(a, Helm.Stand);
+            Assert.True(boat.IsMoving);
             Assert.False(Blocked(captain));
             Request(b, Helm.Sit);
             Assert.True(Blocked(passenger));

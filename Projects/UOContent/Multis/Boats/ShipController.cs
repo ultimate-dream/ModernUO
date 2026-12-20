@@ -121,12 +121,13 @@ namespace Server.Multis
         internal static bool CheckedTerrain(BaseBoat boat) =>
             Ships.TryGetValue(boat, out var ship) && ship._checkedTerrain;
         private double _forward, _side;
-        private int _turn, _aim = -1, _stepsLeft;
+        private int _nudge, _turn, _aim = -1, _stepsLeft;
         private bool _course;
-        private bool _manual;
+        private bool _manual, _braking;
+        private int _brakeKey;
         private long _lastInput;
         private int _idle;
-        private bool Moving => _course || _forward != 0 || _side != 0 || _turn != 0;
+        private bool Moving => _course || _forward != 0 || _side != 0 || _turn != 0 || _nudge != 0;
 
         private ShipController(TillerMan tiller)
         {
@@ -265,7 +266,28 @@ namespace Server.Multis
             tiller != null && !tiller.Deleted && Eligible(m, tiller.Boat) &&
             tiller.Boat.TillerMan == tiller && m.CanSee(tiller);
 
-        public static bool Open(Mobile m, TillerMan tiller)
+        private static bool CanSit(Mobile m) =>
+            !m.Mounted && !m.Flying && m.Body.IsHuman && !Seated.Contains(m);
+
+        private void TakeHelm(Mobile m)
+        {
+            Seated.Add(m);
+            _captain = _pilot = m;
+            Broadcast(openViewer: m);
+        }
+
+        private void StandUp()
+        {
+            // Hand the current course to the tillerman. The captain must
+            // remain aboard and connected, just as for a spoken order.
+            Seated.Remove(_pilot);
+            _pilot = null;
+            Turn(0);
+            _brakeKey = 0;
+            Broadcast();
+        }
+
+        public static bool Open(Mobile m, TillerMan tiller, bool togglePilot = false)
         {
             if (!CanUse(m, tiller))
             {
@@ -286,6 +308,16 @@ namespace Server.Multis
                 return true;
             }
             ship = ship ?? Attach(tiller);
+            if (togglePilot && ship._pilot == m)
+            {
+                ship.StandUp();
+                return true;
+            }
+            if (togglePilot && ship._pilot == null && CanSit(m))
+            {
+                ship.TakeHelm(m);
+                return true;
+            }
             ship.Publish(m, ShipFlags.Open);
             return true;
         }
@@ -388,6 +420,7 @@ namespace Server.Multis
         private void Turn(int angle)
         {
             _manual = _course = false;
+            _nudge = 0;
             _aim = -1;
             _turn = angle;
         }
@@ -400,6 +433,8 @@ namespace Server.Multis
             {
                 Halt();
             }
+            _braking = false;
+            _brakeKey = 0;
             double speed = slow ? .5 : 1;
             int x = 0, y = 0;
             Movement.Movement.Offset(direction, ref x, ref y);
@@ -572,8 +607,7 @@ namespace Server.Multis
             Ships.TryGetValue(boat, out var ship);
             if (op == Helm.Stand && ship != null && ship._pilot == m)
             {
-                ship.Release();
-                ship.Broadcast();
+                ship.StandUp();
                 return;
             }
             if (!CanUse(m, tiller) || ship == null)
@@ -600,12 +634,13 @@ namespace Server.Multis
             }
             if (op == Helm.Sit)
             {
-                if (m.Mounted || m.Flying || !m.Body.IsHuman || !Seated.Add(m))
+                if (!CanSit(m))
                 {
                     m.SendMessage("You must be human, standing and unmounted to sit here.");
                     return;
                 }
-                ship._pilot = m;
+                ship.TakeHelm(m);
+                return;
             }
             ship._captain = m;
             ship.Order(op);
@@ -614,7 +649,9 @@ namespace Server.Multis
 
         private void Halt()
         {
-            _forward = _side = _turn = 0;
+            _braking = false;
+            _brakeKey = 0;
+            _forward = _side = _turn = _nudge = 0;
             _stepsLeft = 0;
             _aim = -1;
             _manual = _course = false;
@@ -643,10 +680,6 @@ namespace Server.Multis
                 }
                 return;
             }
-            if (op == Helm.Sit)
-            {
-                return;
-            }
             if (_boat.Anchored)
             {
                 _captain.SendMessage("Raise the anchor first.");
@@ -654,7 +687,14 @@ namespace Server.Multis
             }
             if (op == Helm.Left || op == Helm.Right)
             {
-                Turn(op == Helm.Left ? -900 : 900);
+                // Fine panels repeat one tick per held button. Spoken turns keep their full arc.
+                Turn(0);
+                _nudge = op == Helm.Left ? -ShipFrame.TurnStep : ShipFrame.TurnStep;
+                return;
+            }
+            if ((op == Helm.Forward && _forward < 0) || (op == Helm.Backward && _forward > 0))
+            {
+                _braking = true;
                 return;
             }
             Sail(op == Helm.Forward ? Direction.North : op == Helm.Backward ? Direction.South :
@@ -667,18 +707,43 @@ namespace Server.Multis
             {
                 return;
             }
-            Halt();
+            // A centred stick releases the rudder, not the throttle.
+            int previousRudder = _manual ? _turn : 0;
+            _course = false;
+            _stepsLeft = 0;
+            _turn = 0;
+            _aim = -1;
             _manual = true;
             _lastInput = Core.TickCount;
             if (op == Helm.Aim)
             {
                 _aim = value;
+                _side = 0;
+                _braking = false;
+                _brakeKey = 0;
                 _forward = 1;
             }
             else
             {
-                _forward = value / 3 - 1;
+                int thrust = value / 3 - 1;
+                if (thrust != _brakeKey) _brakeKey = 0;
+                if (thrust != 0 && _brakeKey == 0)
+                {
+                    _side = 0;
+                    if (thrust * _forward < 0)
+                    {
+                        _braking = true;
+                        _brakeKey = thrust;
+                    }
+                    else
+                    {
+                        _forward = thrust;
+                        _braking = false;
+                    }
+                }
                 _turn = (value % 3 - 1) * ShipFrame.TurnStep;
+                // A tap can begin and end between successive simulation ticks.
+                if (_turn != 0 && _turn != previousRudder) _nudge = _turn;
             }
         }
 
@@ -695,6 +760,7 @@ namespace Server.Multis
                 }
             }
             int turn = _aim < 0 ? _turn : ShipFrame.Delta(_frame.Heading, _aim);
+            if (_nudge != 0) turn = _nudge;
             int yaw = Math.Sign(turn) * Math.Min(Math.Abs(turn), ShipFrame.TurnStep);
             var next = _frame;
             next.Advance(_forward, _side, yaw, out int dx, out int dy);
@@ -744,7 +810,11 @@ namespace Server.Multis
                 }
             }
             _frame = next;
-            if (!_manual && !_course)
+            if (_nudge != 0)
+            {
+                _nudge = 0;
+            }
+            else if (!_manual && !_course)
             {
                 _turn -= yaw;
             }
@@ -1000,9 +1070,24 @@ namespace Server.Multis
                 Release();
                 changed = true;
             }
-            if (_boat.Anchored || _manual && Core.TickCount - _lastInput > 600)
+            if (_boat.Anchored)
             {
                 Halt();
+            }
+            else if (_manual && Core.TickCount - _lastInput > 600)
+            {
+                _turn = _brakeKey = 0;
+                _aim = -1;
+                _manual = false;
+            }
+            if (_braking)
+            {
+                _forward = Math.Sign(_forward) * Math.Max(0, Math.Abs(_forward) - 0.2);
+                if (Math.Abs(_forward) < 0.000001)
+                {
+                    _forward = 0;
+                    _braking = false;
+                }
             }
             if (Moving && !Step())
             {
@@ -1021,7 +1106,7 @@ namespace Server.Multis
             Schedule();
         }
 
-        private bool Broadcast(bool end = false)
+        private bool Broadcast(bool end = false, Mobile openViewer = null)
         {
             bool seen = false;
             foreach (var m in Clients)
@@ -1035,7 +1120,7 @@ namespace Server.Multis
                     }
                     else
                     {
-                        Publish(m, 0);
+                        Publish(m, m == openViewer ? ShipFlags.Open : 0);
                     }
                 }
             }

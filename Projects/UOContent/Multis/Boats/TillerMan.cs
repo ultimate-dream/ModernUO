@@ -72,7 +72,7 @@ public partial class TillerMan : Item
     {
         if (_boat?.Contains(from) == true)
         {
-            ShipController.Open(from, this);
+            ShipController.Open(from, this, togglePilot: true);
         }
         else
         {
