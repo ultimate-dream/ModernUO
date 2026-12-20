@@ -22,6 +22,12 @@ public class UltimateShipTests
 {
     static UltimateShipTests() => ShipController.Initialize();
 
+    private static void SetSubTileSailing(bool enabled)
+    {
+        ServerConfiguration.SetSetting(ShipController.ModernUoSettingKey, enabled);
+        ShipController.Configure();
+    }
+
     [Fact]
     public void AboardDoubleClickWithoutHandshakeOpensControlsAndOnlyRenamePrompts()
     {
@@ -106,14 +112,13 @@ public class UltimateShipTests
             {
                 IncomingExtendedCommandPackets.ExtendedCommand(state, new SpanReader(ShipSnapshot.Request(Helm.Hello).AsSpan(3)));
             }
-            Assert.True(CommandSystem.Handle(speaker, "[ultimateship on"));
+            SetSubTileSailing(true);
             speaker.AccessLevel = AccessLevel.Player;
             test(boat, speaker, world);
         }
         finally
         {
-            speaker.AccessLevel = AccessLevel.GameMaster;
-            CommandSystem.Handle(speaker, "[ultimateship off");
+            SetSubTileSailing(false);
             EventSink.InvokeDisconnected(speaker);
             speaker.NetState = null;
             state.Mobile = null;
@@ -400,8 +405,7 @@ public class UltimateShipTests
         }
         Assert.Equal(actor, PhysicalPosition.Of(rider.Backpack));
         Assert.NotEqual(stored, cargo.InteractionLocation());
-        rider.AccessLevel = AccessLevel.GameMaster;
-        Assert.True(CommandSystem.Handle(rider, "[ultimateship off"));
+        SetSubTileSailing(false);
         Assert.Equal(rider.Location, rider.InteractionLocation());
         Assert.Equal(cargo.Location, cargo.InteractionLocation());
         Assert.Null(EntityPosition.Project);
@@ -503,12 +507,11 @@ public class UltimateShipTests
         Assert.InRange(LastFrame(speaker).Heading, 3300, 3599);
         Say("stop", 0x4F);
         Assert.False(boat.IsMoving);
-        speaker.AccessLevel = AccessLevel.GameMaster;
-        CommandSystem.Handle(speaker, "[ultimateship off");
+        SetSubTileSailing(false);
         Say("forward", 0x45);
         Assert.True(boat.IsMoving);
         Assert.False(ShipController.UnderWay(boat));
-        CommandSystem.Handle(speaker, "[ultimateship on");
+        SetSubTileSailing(true);
         Say("starboard", 0x49);
         TimerWheelScope.RunFor(2400);
         Assert.True(ShipController.UnderWay(boat));
@@ -638,7 +641,7 @@ public class UltimateShipTests
             Assert.Null(captain.Prompt);
             Request(a, Helm.Sit);
             Assert.False(Blocked(captain));
-            Assert.True(CommandSystem.Handle(captain, "[ultimateship on"));
+            SetSubTileSailing(true);
             Assert.True(ShipController.Enabled);
             var deck = captain.Location;
             captain.MoveToWorld(new Point3D(boat.TillerMan.X, boat.TillerMan.Y, deck.Z), boat.Map);
@@ -717,18 +720,61 @@ public class UltimateShipTests
             Request(a, Helm.Sit);
             Assert.True(Blocked(captain));
             Request(a, Helm.Forward);
-            CommandSystem.Handle(captain, "[ultimateship off");
+            SetSubTileSailing(false);
             Assert.False(Blocked(captain));
             TimerWheelScope.RunFor(800);
             Assert.Equal(stopped, boat.Location);
         }
         finally
         {
-            CommandSystem.Handle(captain, "[ultimateship off");
+            SetSubTileSailing(false);
             EventSink.InvokeDisconnected(captain);
             EventSink.InvokeDisconnected(passenger);
             captain.NetState = passenger.NetState = null;
             a.Mobile = b.Mobile = null;
+        }
+    }
+
+    [Fact]
+    public void ServerConfigControlsSubTileSailingAndDirectiveIsRemoved()
+    {
+        using var clock = new TimerWheelScope();
+        using var world = new MobileTestHarness();
+        using var state = PacketTestUtilities.CreateTestNetState();
+        var gm = world.NewPlayer();
+        gm.Player = true;
+        gm.Body = 400;
+        gm.AccessLevel = AccessLevel.GameMaster;
+        state.Account = new MockAccount();
+        state.Mobile = gm;
+        gm.NetState = state;
+        try
+        {
+            SetSubTileSailing(false);
+            Assert.False(ShipController.Enabled);
+            Assert.False(CommandSystem.Entries.ContainsKey("UltimateShip"));
+            CommandSystem.Handle(gm, "[ultimateship on");
+            Assert.False(ShipController.Enabled);
+
+            var hello = ShipSnapshot.Request(Helm.Hello);
+            IncomingExtendedCommandPackets.ExtendedCommand(state, new SpanReader(hello.AsSpan(3)));
+            Assert.Equal(0, (int)LastFrame(gm).Flags);
+
+            SetSubTileSailing(true);
+            Assert.True(ShipController.Enabled);
+            Assert.Equal(ShipFlags.Enabled, LastFrame(gm).Flags);
+
+            SetSubTileSailing(false);
+            Assert.False(ShipController.Enabled);
+            Assert.Null(EntityPosition.Project);
+            Assert.Equal(0, (int)LastFrame(gm).Flags);
+        }
+        finally
+        {
+            SetSubTileSailing(false);
+            EventSink.InvokeDisconnected(gm);
+            gm.NetState = null;
+            state.Mobile = null;
         }
     }
 }

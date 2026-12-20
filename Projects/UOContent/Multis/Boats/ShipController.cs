@@ -1,7 +1,6 @@
 // Shared shard implementation. Edit UltimateProtocol/shared/ships.
 using System;
 using System.Collections.Generic;
-using Server.Commands;
 using Server.Gumps;
 using Server.Items;
 using Server.Network;
@@ -141,10 +140,51 @@ namespace Server.Multis
             }
         }
 
+        public const string ModernUoSettingKey = "movement.subTileSailingEnabled";
+        public const string ServUoConfigKey = "Movement.SubTileSailingEnabled";
+        private static bool _configured;
+        private static bool _initialized;
+
+        public static void Configure()
+        {
+            _configured = true;
+#if NET10_0_OR_GREATER
+            SetEnabled(ServerConfiguration.GetOrUpdateSetting(ModernUoSettingKey, false));
+#else
+            SetEnabled(Config.Get(ServUoConfigKey, false));
+#endif
+        }
+
+        public static void SetEnabled(bool enabled)
+        {
+            Enabled = enabled;
+            if (!Enabled)
+            {
+                foreach (var ship in Ships.Values)
+                {
+                    ship.Release();
+                }
+                Ships.Clear();
+                EntityPosition.Project = null;
+            }
+            foreach (var client in Clients)
+            {
+                Policy(client);
+            }
+        }
+
         public static void Initialize()
         {
+            if (!_configured)
+            {
+                Configure();
+            }
+            if (_initialized)
+            {
+                return;
+            }
+            _initialized = true;
             EntityPosition.ExpandBounds = ExpandBounds;
-            CommandSystem.Register("UltimateShip", AccessLevel.GameMaster, Command);
             EventSink.Movement += e =>
             {
                 if (Seated.Contains(e.Mobile))
@@ -175,31 +215,6 @@ namespace Server.Multis
                     ship.Broadcast();
                 }
             }
-        }
-
-        private static void Command(CommandEventArgs e)
-        {
-            string arg = e.Length == 1 ? e.GetString(0).ToLowerInvariant() : "";
-            if (arg != "on" && arg != "off")
-            {
-                e.Mobile.SendMessage("Usage: [ultimateship on|off");
-                return;
-            }
-            Enabled = arg == "on";
-            if (!Enabled)
-            {
-                foreach (var ship in Ships.Values)
-                {
-                    ship.Release();
-                }
-                Ships.Clear();
-                EntityPosition.Project = null;
-            }
-            foreach (var client in Clients)
-            {
-                Policy(client);
-            }
-            e.Mobile.SendMessage(Enabled ? "Subtile sailing enabled." : "Subtile sailing disabled.");
         }
 
         private static void Policy(Mobile m) =>
