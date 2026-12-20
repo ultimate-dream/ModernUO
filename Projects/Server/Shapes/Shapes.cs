@@ -163,7 +163,7 @@ namespace Uohd.World
             return _entries.TryGetValue(itemId, out e) ? e.Structural : null;
         }
 
-        private static readonly Dictionary<int, Entry> _entries = new Dictionary<int, Entry>();
+        private static volatile Dictionary<int, Entry> _entries = new Dictionary<int, Entry>();
 
         public static bool Loaded { get; private set; }
 
@@ -204,13 +204,22 @@ namespace Uohd.World
         /// </summary>
         public static void Load(string path)
         {
+            string dir = Path.GetDirectoryName(path) ?? string.Empty;
+            string overrides = Path.Combine(dir, Path.GetFileNameWithoutExtension(path) + ".overrides" + Path.GetExtension(path));
+            LoadText(File.Exists(path) ? File.ReadAllText(path) : null,
+                File.Exists(overrides) ? File.ReadAllText(overrides) : null);
+        }
+
+        /// <summary>Replace the table only after both optional inputs have parsed successfully.</summary>
+        public static void LoadText(string generated, string overrides)
+        {
+            var entries = new Dictionary<int, Entry>();
+            ParseInto(entries, generated, false);
+            ParseInto(entries, overrides, true);
+            _entries = entries;
             _roofTileReach = -1;
             _geometryTileReach = -1;
-            _entries.Clear();
             Loaded = true;
-            Read(path, false);
-            string dir = Path.GetDirectoryName(path) ?? string.Empty;
-            Read(Path.Combine(dir, Path.GetFileNameWithoutExtension(path) + ".overrides" + Path.GetExtension(path)), true);
         }
 
         /// <summary>Reads records from JSON text (JSON Lines with comments); overrides replace per purpose.</summary>
@@ -218,6 +227,12 @@ namespace Uohd.World
         {
             _roofTileReach = -1;
             _geometryTileReach = -1;
+            ParseInto(_entries, text, overrides);
+        }
+
+        private static void ParseInto(Dictionary<int, Entry> entries, string text, bool overrides)
+        {
+            if (string.IsNullOrEmpty(text)) { return; }
             var reader = new JsonReader(text);
             object value;
 
@@ -227,20 +242,12 @@ namespace Uohd.World
 
                 if (record != null)
                 {
-                    Apply(record, overrides);
+                    Apply(entries, record, overrides);
                 }
             }
         }
 
-        private static void Read(string path, bool overrides)
-        {
-            if (File.Exists(path))
-            {
-                Parse(File.ReadAllText(path), overrides);
-            }
-        }
-
-        private static void Apply(Dictionary<string, object> record, bool overrides)
+        private static void Apply(Dictionary<int, Entry> entries, Dictionary<string, object> record, bool overrides)
         {
             object idValue;
 
@@ -257,16 +264,16 @@ namespace Uohd.World
 
             if (overrides && record.TryGetValue("drop", out drop) && drop is bool && (bool)drop)
             {
-                _entries.Remove(id);
+                entries.Remove(id);
 
                 return;
             }
 
             Entry entry;
 
-            if (!_entries.TryGetValue(id, out entry))
+            if (!entries.TryGetValue(id, out entry))
             {
-                _entries[id] = entry = new Entry();
+                entries[id] = entry = new Entry();
             }
 
             object volumes;
@@ -567,12 +574,13 @@ namespace Uohd.World
         /// </summary>
         public static int ItemOverlap(int itemId, int subX, int subY, int radius, bool ownTile)
         {
-            if (HasFootprint(itemId))
-            {
-                return Overlap(itemId, subX, subY, radius);
-            }
+            return ItemOverlap(Mask(itemId, Purpose.Collide), subX, subY, radius, ownTile);
+        }
 
-            return ownTile ? 0 : FilledOverlap(subX, subY, radius);
+        public static int ItemOverlap(uint[] rows, int subX, int subY, int radius, bool ownTile)
+        {
+            if (rows == null && ownTile) { return 0; }
+            return CountInBody(rows, subX, subY, radius);
         }
 
         /// <summary>
@@ -662,6 +670,43 @@ namespace Uohd.World
         /// </summary>
         public static bool CanSweep(int tileX, int tileY, int subX, int subY, int dx, int dy, Func<int, int, int, int, int> overlapAt)
         {
+            var adapter = new TileSweep { Overlap = overlapAt };
+            return CanSweep(tileX, tileY, subX, subY, dx, dy, ref adapter);
+        }
+
+        /// <summary>Endpoints and callback coordinates are absolute fine cells.</summary>
+        public static bool CanSweep<TState>(int x0, int y0, int x1, int y1, TState state, Func<TState, int, int, int> overlapAt)
+        {
+            int tx, ty, sx, sy;
+            Split(x0, out tx, out sx);
+            Split(y0, out ty, out sy);
+            var adapter = new AbsoluteSweep<TState> { State = state, Overlap = overlapAt };
+            return CanSweep(tx, ty, sx, sy, x1 - x0, y1 - y0, ref adapter);
+        }
+
+        /// <summary>Overlap at a split tile and signed sub-position, in path order.</summary>
+        public interface ISweepOverlap
+        {
+            int At(int tileX, int tileY, int subX, int subY);
+        }
+
+        private struct TileSweep : ISweepOverlap
+        {
+            public Func<int, int, int, int, int> Overlap;
+            public int At(int tx, int ty, int sx, int sy) => Overlap(tx, ty, sx, sy);
+        }
+
+        private struct AbsoluteSweep<TState> : ISweepOverlap
+        {
+            public TState State;
+            public Func<TState, int, int, int> Overlap;
+            public int At(int tx, int ty, int sx, int sy) => Overlap(State, tx * Cells + sx, ty * Cells + sy);
+        }
+
+        /// <summary>Visit the starting position and each step point without capturing or boxing the visitor.</summary>
+        public static bool CanSweep<TOverlap>(int tileX, int tileY, int subX, int subY, int dx, int dy, ref TOverlap overlapAt)
+            where TOverlap : struct, ISweepOverlap
+        {
             int n = PathLength(dx, dy);
 
             if (n == 0)
@@ -669,7 +714,7 @@ namespace Uohd.World
                 return true;
             }
 
-            int previous = overlapAt(tileX, tileY, subX, subY);
+            int previous = overlapAt.At(tileX, tileY, subX, subY);
             int absX = tileX * Cells + subX, absY = tileY * Cells + subY;
 
             for (int k = 1; k <= n; k++)
@@ -679,7 +724,7 @@ namespace Uohd.World
                 Split(absX + ox, out tx, out sx);
                 Split(absY + oy, out ty, out sy);
 
-                int overlap = overlapAt(tx, ty, sx, sy);
+                int overlap = overlapAt.At(tx, ty, sx, sy);
 
                 if (overlap > previous)
                 {
@@ -776,7 +821,8 @@ namespace Uohd.World
                     else if (c == '/' && _at + 1 < _text.Length && _text[_at + 1] == '*')
                     {
                         int end = _text.IndexOf("*/", _at + 2, StringComparison.Ordinal);
-                        _at = end < 0 ? _text.Length : end + 2;
+                        if (end < 0) { throw Error("unterminated comment"); }
+                        _at = end + 2;
                     }
                     else
                     {
@@ -929,6 +975,7 @@ namespace Uohd.World
                         continue;
                     }
 
+                    if (_at >= _text.Length) { throw Error("unterminated escape"); }
                     char e = _text[_at++];
 
                     switch (e)
@@ -943,8 +990,8 @@ namespace Uohd.World
                     }
                 }
 
+                if (_at >= _text.Length) { throw Error("unterminated string"); }
                 _at++;
-
                 return sb.ToString();
             }
         }

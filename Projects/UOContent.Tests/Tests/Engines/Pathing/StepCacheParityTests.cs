@@ -395,4 +395,80 @@ public class StepCacheParityTests : IDisposable
             $"[{label}] cache fell through on {fallthroughPct:F2}% ({fellThrough}/{states}) of reachable states"
         );
     }
+
+    [Fact]
+    public void ProbeKeepsBlockedSlotsZeroAndReservesMinus128()
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(PlainX - 1, PlainY - 1, 4, 4), TestTiles.Grass, -128);
+        TestTerrain.AddStatic(PlainX + 1, PlainY, TestTiles.Wall, -128);
+        var mask = StepProbe.ComputeMaskAt(TestMap, PlainX, PlainY, -128);
+        Assert.Equal(0xFB, mask.WalkMask);
+        Assert.Equal(0, mask.WetMask);
+        Assert.Equal(0, mask.WalkZ_E);
+        Assert.Equal(-127, mask.WalkZ_NE);
+        Assert.Equal(-128, StepProbe.ComputeStandingZ(TestMap, PlainX, PlainY, -128));
+        Assert.Equal(int.MinValue, StepProbe.ComputeSwimStandingZ(TestMap, PlainX, PlainY));
+    }
+
+    [Fact]
+    public void SwimStandingPrefersLandThenFirstWetStatic()
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.AddStatic(PlainX, PlainY, TestTiles.Water, -8);
+        TestTerrain.AddStatic(PlainX, PlainY, TestTiles.Water, 4);
+        Assert.Equal(-8, StepProbe.ComputeSwimStandingZ(TestMap, PlainX, PlainY));
+        TestTerrain.FillLand(new Rectangle2D(PlainX, PlainY, 2, 2), TestTiles.SeaWater, -5);
+        Assert.Equal(-5, StepProbe.ComputeSwimStandingZ(TestMap, PlainX, PlainY));
+        var mask = StepProbe.ComputeMultiMaskAt(TestMap, PlainX, PlainY, -5);
+        Assert.True(mask.IsSwimmable(Direction.East));
+        Assert.False(mask.IsWalkable(Direction.East));
+    }
+
+    [Fact]
+    public void NativeSwimmerParityMatchesMovementImplOnWetOnlyLandAndMixedSources()
+    {
+        using var terrain = TestTerrain.Scope();
+        var wetOnly = TileData.LandTable.Length;
+        var savedLand = TileData.LandTable[1];
+        try
+        {
+            // Non-impassable wet land: ModernUO rejects CantWalk=true on both live MovementImpl and StepProbe.
+            TileData.LandTable[1] = new LandData("shallow-wet", TileFlag.Wet);
+            TestTerrain.FillLand(new Rectangle2D(PlainX, PlainY, 2, 2), 1, 0);
+
+            var swimmer = new WalkerStub { CantWalk = true, CanSwim = true };
+            swimmer.MoveToWorld(new Point3D(PlainX, PlainY, 0), TestMap);
+            try
+            {
+                var probe = StepProbe.ComputeMaskAt(TestMap, PlainX, PlainY, 0);
+                var liveOk = Movement.Movement.CheckMovement(swimmer, TestMap, swimmer.Location, Direction.East, out _);
+                Assert.False(liveOk);
+                Assert.False(probe.IsSwimmable(Direction.East));
+
+                // Impassable wet land with mixed dry/wet statics on source tile.
+                TileData.LandTable[1] = new LandData("deep-wet", TileFlag.Wet | TileFlag.Impassable);
+                TestTerrain.FillLand(new Rectangle2D(PlainX, PlainY, 2, 2), 1, -10);
+                TestTerrain.AddStatic(PlainX, PlainY, TestTiles.Water, 0);
+                TestTerrain.AddStatic(PlainX, PlainY, TestTiles.Floor, 10);
+                TestTerrain.AddStatic(PlainX + 1, PlainY, TestTiles.Water, 0);
+                swimmer.MoveToWorld(new Point3D(PlainX, PlainY, 10), TestMap);
+                var mixedProbe = StepProbe.ComputeMaskAt(TestMap, PlainX, PlainY, 10);
+                var mixedLive = Movement.Movement.CheckMovement(swimmer, TestMap, swimmer.Location, Direction.East, out var liveZ);
+                Assert.Equal(mixedLive, mixedProbe.IsSwimmable(Direction.East));
+                if (mixedLive)
+                {
+                    Assert.Equal(liveZ, mixedProbe.GetSwimZ(Direction.East));
+                }
+            }
+            finally
+            {
+                swimmer.Delete();
+            }
+        }
+        finally
+        {
+            TileData.LandTable[1] = savedLand;
+        }
+    }
 }

@@ -259,4 +259,51 @@ public class WorldModelCollisionTests
             2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7
         ]
     );
+
+    // Report a matching payload length without allocating an oversized table.
+    private sealed class OversizedPack(byte[] header) : MemoryStream(header)
+    {
+        public override long Length => WorldModelPack.HeaderSize + (1L << 31) * WorldModelPack.GraphicRecordSize;
+    }
+
+    [Fact]
+    public void OversizedGraphicCountIsInvalidData()
+    {
+        var header = new byte[WorldModelPack.HeaderSize];
+        "UOWM"u8.CopyTo(header);
+        header[4] = 1;
+        header[11] = 0x80;
+        using var pack = new OversizedPack(header);
+        Assert.Throws<InvalidDataException>(() => WorldModelData.Load(pack));
+    }
+
+    [Fact]
+    public void ExplicitClearAllowsReloadAtSamePath()
+    {
+        const string variable = "UOHD_WORLD_MODELS_DIRECTORY";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        var directory = Directory.CreateDirectory(Path.Combine(Core.BaseDirectory, Path.GetRandomFileName()));
+        var path = Path.Combine(directory.FullName, "models.bin");
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, directory.FullName);
+            var header = new byte[32];
+            "UOWM"u8.CopyTo(header);
+            header[4] = 1;
+            File.WriteAllBytes(path, header);
+            Walk.EnsureFootprints();
+            Assert.Equal(path, WorldModelCollision.LoadedPath);
+            WorldModelCollision.Clear();
+            Walk.EnsureFootprints();
+            Assert.Equal(path, WorldModelCollision.LoadedPath);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+            WorldModelCollision.Clear();
+            Walk.EnsureFootprints();
+            File.Delete(path);
+            directory.Delete();
+        }
+    }
 }

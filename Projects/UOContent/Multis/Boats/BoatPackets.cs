@@ -101,23 +101,46 @@ public static class BoatPackets
         }
 
         const int minLength = PacketContainerBuilder.MinPacketLength
-                              + OutgoingEntityPackets.MaxWorldEntityPacketLength
+                              + OutgoingEntityPackets.BundledWorldEntityLength
                               * 5; // Minimum of boat, hold, planks, and the player
 
-        using var builder = new PacketContainerBuilder(stackalloc byte[minLength]);
+        Span<byte> initialBuffer = stackalloc byte[minLength];
+        var builder = new PacketContainerBuilder(initialBuffer);
+        var chunkCount = 0;
+        var sentAny = false;
 
-        foreach (var entity in boat.GetMovingEntities(true))
+        try
         {
-            if (!beholder.CanSee(entity))
+            foreach (var entity in boat.GetMovingEntities(true))
             {
-                continue;
+                if (!beholder.CanSee(entity))
+                {
+                    continue;
+                }
+
+                if (chunkCount == EntityPackets.MaxRecordsPerBundle)
+                {
+                    ns.Send(builder.Finalize());
+                    builder.Dispose();
+                    builder = new PacketContainerBuilder(initialBuffer);
+                    chunkCount = 0;
+                    sentAny = true;
+                }
+
+                var buffer = builder.GetSpan(OutgoingEntityPackets.BundledWorldEntityLength).InitializePacket();
+                var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true, uohdFields: false);
+                builder.Advance(bytesWritten);
+                chunkCount++;
             }
 
-            var buffer = builder.GetSpan(OutgoingEntityPackets.MaxWorldEntityPacketLength).InitializePacket();
-            var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true, uohdFields: false);
-            builder.Advance(bytesWritten);
+            if (chunkCount > 0 || !sentAny)
+            {
+                ns.Send(builder.Finalize());
+            }
         }
-
-        ns.Send(builder.Finalize());
+        finally
+        {
+            builder.Dispose();
+        }
     }
 }

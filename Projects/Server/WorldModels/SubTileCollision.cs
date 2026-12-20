@@ -10,20 +10,16 @@ namespace Uohd.WorldModels
         public static bool HasFineFootprint(int graphic, int calcHeight, bool isWet)
         {
             CompiledWorldModel model;
-            if (WorldModelCollision.TryGetModel(graphic, out model))
-            {
-                if (model.HasWalkVolume)
-                {
-                    return true;
-                }
+            bool hasModel = WorldModelCollision.TryGetModel(graphic, out model);
+            uint[] rows = hasModel && model.HasWalkVolume ? null : Shapes.Rows(graphic, Shapes.Purpose.Collide);
+            return HasFineFootprint(hasModel, model, rows, calcHeight, isWet);
+        }
 
-                if (isWet || calcHeight == 0)
-                {
-                    return false;
-                }
-            }
-
-            return Shapes.HasFootprint(graphic);
+        public static bool HasFineFootprint(bool hasModel, CompiledWorldModel model, uint[] rows, int calcHeight, bool isWet)
+        {
+            if (hasModel && model.HasWalkVolume) { return true; }
+            if (hasModel && (isWet || calcHeight == 0)) { return false; }
+            return rows != null;
         }
 
         public static int Floor(bool isSurface, bool isImpassable, int itemZ, int height, int reach, int floorZ)
@@ -45,11 +41,22 @@ namespace Uohd.WorldModels
             int radius,
             bool ownTile)
         {
+            CompiledWorldModel model;
+            bool hasModel = WorldModelCollision.TryGetModel(graphic, out model);
+            uint[] rows = hasModel && model.HasWalkVolume ? null : Shapes.Rows(graphic, Shapes.Purpose.Collide);
+            return ItemWalkOverlap(hasModel, model, rows, itemZ, calcHeight, itemSubX, itemSubY,
+                walkerZ, floorZ, relSubX, relSubY, radius, ownTile);
+        }
+
+        public static int ItemWalkOverlap(
+            bool hasModel, CompiledWorldModel model, uint[] rows,
+            int itemZ, int calcHeight, sbyte itemSubX, sbyte itemSubY,
+            int walkerZ, int floorZ, int relSubX, int relSubY, int radius, bool ownTile)
+        {
             int sx = relSubX - itemSubX;
             int sy = relSubY - itemSubY;
 
-            CompiledWorldModel model;
-            if (WorldModelCollision.TryGetModel(graphic, out model) && model.HasWalkVolume)
+            if (hasModel && model.HasWalkVolume)
             {
                 int bodyMinZ64 = (walkerZ - itemZ) * WorldModelPack.Scale;
                 int bodyMaxZ64 = (walkerZ + Shapes.PersonHeight - itemZ) * WorldModelPack.Scale;
@@ -62,7 +69,7 @@ namespace Uohd.WorldModels
                 return 0;
             }
 
-            return Shapes.ItemOverlap(graphic, sx, sy, radius, ownTile);
+            return Shapes.ItemOverlap(rows, sx, sy, radius, ownTile);
         }
 
         private static readonly Func<Func<int, int, int, int, bool, int>, int, int, int, int, bool, int> _delegateAdapter = InvokeDelegate;
@@ -83,6 +90,12 @@ namespace Uohd.WorldModels
             return SumOverReach(tileX, tileY, subX, subY, radius, tileOverlap, _delegateAdapter);
         }
 
+        public static int SumOverReach(int tileX, int tileY, int subX, int subY, int radius,
+            int overhangTiles, Func<int, int, int, int, bool, int> tileOverlap)
+        {
+            return SumOverReach(tileX, tileY, subX, subY, radius, overhangTiles, tileOverlap, _delegateAdapter);
+        }
+
         public static int SumOverReach<TState>(
             int tileX,
             int tileY,
@@ -92,17 +105,42 @@ namespace Uohd.WorldModels
             TState state,
             Func<TState, int, int, int, int, bool, int> tileOverlap)
         {
+            int extra = WorldModelCollision.Loaded ? WorldModelCollision.WalkOverhangTiles : 1;
+            return SumOverReach(tileX, tileY, subX, subY, radius, extra, state, tileOverlap);
+        }
+
+        public static int SumOverReach<TState>(int tileX, int tileY, int subX, int subY, int radius,
+            int overhangTiles, TState state, Func<TState, int, int, int, int, bool, int> tileOverlap)
+        {
+            var adapter = new DelegateOverlap<TState> { State = state, Overlap = tileOverlap };
+            return SumOverReach(tileX, tileY, subX, subY, radius, overhangTiles, ref adapter);
+        }
+
+        internal interface ITileOverlap
+        {
+            int At(int x, int y, int sx, int sy, bool own);
+        }
+
+        private struct DelegateOverlap<TState> : ITileOverlap
+        {
+            public TState State;
+            public Func<TState, int, int, int, int, bool, int> Overlap;
+            public int At(int x, int y, int sx, int sy, bool own) => Overlap(State, x, y, sx, sy, own);
+        }
+
+        internal static int SumOverReach<TOverlap>(int tileX, int tileY, int subX, int subY,
+            int radius, int overhangTiles, ref TOverlap tileOverlap) where TOverlap : struct, ITileOverlap
+        {
             int loX, hiX, loY, hiY;
             Shapes.Reach(subX, radius, out loX, out hiX);
             Shapes.Reach(subY, radius, out loY, out hiY);
 
-            int extra = WorldModelCollision.Loaded ? WorldModelCollision.WalkOverhangTiles : 1;
-            if (extra > 0)
+            if (overhangTiles > 0)
             {
-                loX -= extra;
-                hiX += extra;
-                loY -= extra;
-                hiY += extra;
+                loX -= overhangTiles;
+                hiX += overhangTiles;
+                loY -= overhangTiles;
+                hiY += overhangTiles;
             }
 
             int sum = 0;
@@ -110,8 +148,7 @@ namespace Uohd.WorldModels
             {
                 for (int ox = loX; ox <= hiX; ox++)
                 {
-                    sum += tileOverlap(
-                        state,
+                    sum += tileOverlap.At(
                         tileX + ox,
                         tileY + oy,
                         subX - ox * Shapes.Cells,

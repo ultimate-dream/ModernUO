@@ -637,4 +637,19 @@ public sealed class MountedJumpIntegrationTests : IDisposable
         _world.Dispose();
         _clock.Dispose();
     }
+
+    [Fact]
+    public void DrySupportAtWaterLevelSuppressesSwimmingAndWetLanding()
+    {
+        using var terrain = TestTerrain.Scope();
+        TestTerrain.FillLand(new Rectangle2D(StartX, StartY, 3, 2), TestTiles.SeaWater, -5);
+        var map = _rider.Map;
+        var loc = new Point3D(StartX + 1, StartY, -5);
+        Assert.False(Server.Movement.Movement.CanFitWetLanding(map, StartX, StartY, -5, 16));
+        Assert.True(Server.Movement.Movement.Swimming(_rider, map, loc).PlayerSwimming);
+        Assert.True(Server.Movement.Movement.CanFitWetLanding(map, StartX + 1, StartY, -5, 16));
+        TestTerrain.AddStatic(StartX + 1, StartY, TestTiles.Floor, -5);
+        Assert.False(Server.Movement.Movement.Swimming(_rider, map, loc).UseSwimPace);
+        Assert.False(Server.Movement.Movement.CanFitWetLanding(map, StartX + 1, StartY, -5, 16));
+    }
 }

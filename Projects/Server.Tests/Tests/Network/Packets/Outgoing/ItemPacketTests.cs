@@ -75,4 +75,27 @@ public class ItemPacketTests : IDisposable
             ProtocolChanges.StygianAbyss | ProtocolChanges.HighSeas
         );
     }
+
+    [Theory]
+    [InlineData(false, true, 24)]
+    [InlineData(true, false, 26)]
+    [InlineData(true, true, 31)]
+    public void CachedWorldRecordReturnsLogicalLength(bool highSeas, bool extended, int length)
+    {
+        var item = new Item((Serial)0x40000321) { ItemID = 1 };
+        item.SetFineLocation(new Point3D(12, 34, -8), -9, 10);
+        var bytes = new byte[64];
+        bytes[length] = 0xCD;
+        Assert.Equal(length, OutgoingEntityPackets.CreateWorldEntity(bytes, item, highSeas, extended));
+        var first = bytes.AsSpan().ToArray();
+        item.Hue = 33;
+        Assert.Equal(length, OutgoingEntityPackets.CreateWorldEntity(bytes, item, highSeas, extended));
+        Assert.Equal(first, bytes);
+        Assert.Equal(0xCD, bytes[length]);
+        Assert.Equal(0xF3, bytes[0]);
+        if (length == 31)
+        {
+            AssertThat.Equal(bytes.AsSpan(26, 5), [0xF7, 10, 0, 0, 0xFF]);
+        }
+    }
 }

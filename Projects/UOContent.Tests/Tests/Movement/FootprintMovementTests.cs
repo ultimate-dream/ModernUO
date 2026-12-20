@@ -308,4 +308,26 @@ public class FootprintMovementTests : IDisposable
         Assert.Equal(1601, walker.Y);
         Assert.Equal(-2, walker.SubY);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    public void CrossingRestoresOuterTargetEvenOnFailure(int radius)
+    {
+        var m = Walker(1500, 1600);
+        m.Direction = Direction.South;
+        Wall(1500, 1601);
+        Server.Movement.Movement.SetFineTarget(12, 34);
+        try
+        {
+            bool moved = m.MoveFine(Direction.South, 8, 12, radius);
+            Assert.Equal(radius > 0, moved);
+            Assert.False(Server.Movement.Movement.ItemBlocks(SouthEdgeWall, 12, 34));
+            Assert.True(Server.Movement.Movement.ItemBlocks(SouthEdgeWall, 1500, 1601));
+        }
+        finally
+        {
+            Server.Movement.Movement.ClearFineTarget();
+        }
+    }
 }

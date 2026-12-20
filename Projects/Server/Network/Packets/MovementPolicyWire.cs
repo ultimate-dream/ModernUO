@@ -9,8 +9,8 @@ namespace Uohd.Movement
         public const byte FramingCommand = 0x85;
         public const byte FramingVersion = 1;
         public const byte PolicyCommand = 0x86;
-        public const int TileUnits = 22;
-        public const int FacingCount = 16;
+        public const int TileUnits = FineGrid.UnitsPerTile;
+        public const int FacingCount = FineDirection.Count;
         private const byte SubTileFlag = 1;
 
         public static byte Encode(bool enabled) => enabled ? SubTileFlag : (byte)0;

@@ -58,4 +58,22 @@ public class MovementPacketTests
 
         PacketAssert.SendsExtended(_ => MovementAck.Instantiate(seq, m), ns => ns.SendMovementAck(seq, m), [0, 0]);
     }
+
+    [Fact]
+    public void RejectAndAckRetainSequenceAndFineHeading()
+    {
+        using var state = PacketTestUtilities.CreateTestNetState();
+        var m = new Mobile((Serial)1);
+        m.DefaultMobileInit();
+        m.SetFineFacing(15);
+        state.SendMovementRej(255, m);
+        state.SendMovementAck(0, m);
+        var bytes = state.SendBuffer.GetReadSpan();
+        Assert.Equal(16, bytes.Length);
+        Assert.Equal(0x21, bytes[0]);
+        Assert.Equal(255, bytes[1]);
+        Assert.Equal(15, bytes[10]);
+        Assert.Equal(0x22, bytes[11]);
+        Assert.Equal(0, bytes[12]);
+    }
 }

@@ -14,6 +14,7 @@
  *************************************************************************/
 
 using System.Buffers;
+using Uohd.Movement;
 using CommunityToolkit.HighPerformance;
 using Server.Engines.Help;
 using Server.Engines.MLQuests;
@@ -32,7 +33,7 @@ public static class IncomingPlayerPackets
         IncomingPackets.Register(0x01, 5, false, &Disconnect);
         IncomingPackets.Register(0x05, 5, true, &AttackReq);
         IncomingPackets.Register(0x12, 0, true, &TextCommand);
-        IncomingPackets.Register(0x22, 3, true, &Resynchronize);
+        IncomingPackets.Register(0x22, ClassicWire.ResyncRequestLength, true, &Resynchronize);
         IncomingPackets.Register(0x2C, 2, true, &DeathStatusResponse);
         IncomingPackets.Register(0x34, 10, true, &MobileQuery);
         IncomingPackets.Register(0x3A, 0, true, &ChangeSkillLock);
@@ -361,6 +362,7 @@ public static class IncomingPlayerPackets
     // TODO: Throttle/make this more safe
     public static void Resynchronize(NetState state, SpanReader reader)
     {
+        if (!ClassicPacketAdapter.ReadResync(reader)) { return; }
         var from = state.Mobile;
 
         if (from == null)

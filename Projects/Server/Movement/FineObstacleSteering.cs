@@ -182,11 +182,11 @@ namespace Uohd.Movement
         }
 
         private static long Key(int x,int y) { return (long)x<<32 | (uint)y; }
+        // The canonical step delta (FineDirection.GetDelta), kept for existing callers.
         public static void GetDelta(int direction,int distance,out int x,out int y)
         {
-            int a=(direction>>1)&7, b=(a+1)&7;
-            x=(direction&1)==0?DX[a]*distance:(DX[a]+DX[b])*distance/2;
-            y=(direction&1)==0?DY[a]*distance:(DY[a]+DY[b])*distance/2;
+            FineDelta d=FineDirection.GetDelta(direction,distance);
+            x=d.X; y=d.Y;
         }
     }
 }

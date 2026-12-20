@@ -23,7 +23,7 @@ public static class IncomingMovementPackets
     public static unsafe void Configure()
     {
         // uohd: 7 standard bytes plus the fine step length and 16-way direction.
-        IncomingPackets.Register(0x02, 9, true, &MovementReq);
+        IncomingPackets.Register(0x02, ClassicWire.MoveRequestExtendedLength, true, &MovementReq);
         // Not used by OSI, and interferes with ClassicUO/Razor protocol extensions
         // IncomingPackets.Register(0xF0, 0, true, NewMovementReq);
         // IncomingPackets.Register(0xF1, 9, true, TimeSyncReq);
@@ -91,11 +91,11 @@ public static class IncomingMovementPackets
             return;
         }
 
-        var dir = (Direction)reader.ReadByte();
-        int seq = reader.ReadByte();
-        var key = reader.ReadUInt32(); // FastWalkStack key - not used (not on EA servers)
-        int fineStep = reader.ReadByte(); // sub-tile units to move, 1..Mobile.FineUnitsPerTile
-        int fineDir = reader.ReadByte();  // 16-way direction, 0..15; dir's legacy direction is fineDir / 2
+        if (!ClassicPacketAdapter.ReadMove(reader, out var move)) { return; }
+        var dir = (Direction)move.Direction;
+        int seq = move.Sequence;
+        int fineStep = move.Distance;
+        int fineDir = move.Facing;
 
         if (!MovementPolicyWire.AllowsStep(from.AllowsSubTileMovement, fineStep, fineDir))
         {

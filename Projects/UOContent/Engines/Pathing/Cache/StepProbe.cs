@@ -1,11 +1,13 @@
 using System;
-using CalcMoves = Server.Movement.Movement;
+using Server.Movement;
+using Uohd.Movement;
+using Uohd.WorldModels;
 
 namespace Server.Engines.Pathing.Cache;
 
 /// <summary>
 /// Computes the 8-direction "can step" mask and destination Zs for a single cell from land and
-/// statics alone. Mirrors <see cref="MovementImpl"/>.Check minus the item and mobile collision
+/// statics alone. Uses the same solver as <see cref="MovementImpl"/> without the item and mobile collision
 /// phases, which belong to the caller's dynamic-obstacle pass.
 ///
 /// Multis (houses, boats) are excluded from the static bake because they are dynamic content;
@@ -18,8 +20,7 @@ namespace Server.Engines.Pathing.Cache;
 /// </summary>
 public static class StepProbe
 {
-    private const int PersonHeight = 16;
-    private const int StepHeight = 2;
+    private static readonly WalkerCapabilities Walker = new(MoveProfile.StaticProbe);
 
     /// <summary>
     /// Writes the surface Zs at (x, y) a default walker can actually stand on into
@@ -38,40 +39,18 @@ public static class StepProbe
     /// </summary>
     public static int ComputeStandableSurfaceZs(Map map, int x, int y, Span<sbyte> zs)
     {
-        if (map == null || map == Map.Internal)
-        {
-            return 0;
-        }
-        if (x < 0 || y < 0 || x >= map.Width || y >= map.Height)
-        {
-            return 0;
-        }
+        var source = new ServerColumnSource(map, staticOnly: true, includeMultis: false);
+        if (!source.TryGetColumn(x, y, out var column)) { return 0; }
 
-        Span<int> cand = stackalloc int[16];
-        var count = 0;
-
-        var landTile = map.Tiles.GetLandTile(x, y);
-        var landFlags = TileData.LandTable[landTile.ID & TileData.MaxLandValue].Flags;
-        if (!landTile.Ignored && (landFlags & TileFlag.Impassable) == 0)
+        var candidates = new SurfaceVisitor();
+        if (!column.IsIgnored && !column.IsImpassable)
         {
-            map.GetAverageZ(x, y, out _, out var landCenter, out _);
-            cand[count++] = landCenter;
+            candidates.Zs[candidates.Count++] = column.AverageZ;
         }
-
-        foreach (var tile in map.Tiles.GetStaticTiles(x, y))
-        {
-            if (count >= cand.Length)
-            {
-                break;
-            }
-            var data = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
-            if (!data.Surface || data.Impassable)
-            {
-                continue;
-            }
-            cand[count++] = tile.Z + data.CalcHeight;
-        }
-
+        source.Visit(column, ColumnPass.Support, ref candidates);
+        Span<int> cand = candidates.Zs;
+        var count = candidates.Count;
+        var footprints = new ServerFootprintSource();
         if (count == 0)
         {
             return 0;
@@ -82,7 +61,7 @@ public static class StepProbe
         var n = 0;
         for (var i = 0; i < count && n < zs.Length; i++)
         {
-            var cz = (sbyte)Math.Clamp(cand[i], sbyte.MinValue + 1, sbyte.MaxValue);
+            var cz = (sbyte)TileMovementSolver.ClampProbeZ(cand[i]);
             if (n > 0 && zs[n - 1] == cz)
             {
                 continue;
@@ -90,7 +69,7 @@ public static class StepProbe
             // Standable iff the creature's PersonHeight body envelope above this surface is
             // free of impassable statics. The surface itself never blocks (its top == cz,
             // which is the envelope floor, not inside it).
-            if (StaticsBlockAt(map, x, y, cz, cz + PersonHeight))
+            if (!TileMovementSolver.IsOk(ref source, ref footprints, column, cz, cz + Walker.PersonHeight, Walker, FineTarget.None))
             {
                 continue;
             }
@@ -123,12 +102,15 @@ public static class StepProbe
             return default;
         }
 
-        var srcTiles = includeMultis ? map.Tiles.GetStaticAndMultiTiles(x, y) : map.Tiles.GetStaticTiles(x, y);
-
-        GetStaticStartZ(map, x, y, sourceZ, srcTiles, canSwim: false, cantWalk: false,
-            out var walkStartZ, out var walkStartTop, out _);
-        GetStaticStartZ(map, x, y, sourceZ, srcTiles, canSwim: true, cantWalk: true,
-            out var swimStartZ, out var swimStartTop, out _);
+        var source = new ServerColumnSource(map, staticOnly: true, includeMultis: includeMultis);
+        var footprints = new ServerFootprintSource();
+        var walk = new WalkerCapabilities(MoveProfile.StaticProbe, includeMultis: includeMultis,
+            strictImpassableWetLand: true);
+        var swim = new WalkerCapabilities(MoveProfile.StaticProbe, swimState: new SwimState(true, false, true, false),
+            cantWalk: true, includeMultis: includeMultis, strictImpassableWetLand: true);
+        var origin = new MoveRequest(x, y, sourceZ, 0);
+        var walkStart = TileMovementSolver.GetStartZ(ref source, origin, walk);
+        var swimStart = TileMovementSolver.GetStartZ(ref source, origin, swim);
 
         byte walkMask = 0;
         byte wetMask = 0;
@@ -141,24 +123,19 @@ public static class StepProbe
 
         for (var d = 0; d < 8; d++)
         {
-            var dx = x;
-            var dy = y;
-            CalcMoves.Offset((Direction)d, ref dx, ref dy);
-
-            var dTiles = includeMultis ? map.Tiles.GetStaticAndMultiTiles(dx, dy) : map.Tiles.GetStaticTiles(dx, dy);
-
-            if (CheckStaticStep(map, dx, dy, dTiles, walkStartZ, walkStartTop,
-                    canSwim: false, cantWalk: false, out var walkZ))
+            var request = new MoveRequest(x, y, sourceZ, d);
+            var dry = TileMovementSolver.EvaluateDestination(ref source, ref footprints, request, walkStart, walk);
+            if (dry.Success)
             {
                 walkMask |= (byte)(1 << d);
-                walkZs[d] = (sbyte)walkZ;
+                walkZs[d] = (sbyte)dry.StandingZ;
             }
 
-            if (CheckStaticStep(map, dx, dy, dTiles, swimStartZ, swimStartTop,
-                    canSwim: true, cantWalk: true, out var swimZ))
+            var wet = TileMovementSolver.EvaluateDestination(ref source, ref footprints, request, swimStart, swim);
+            if (wet.Success)
             {
                 wetMask |= (byte)(1 << d);
-                swimZs[d] = (sbyte)swimZ;
+                swimZs[d] = (sbyte)wet.StandingZ;
             }
         }
 
@@ -179,9 +156,8 @@ public static class StepProbe
     /// </summary>
     public static int ComputeStandingZ(Map map, int x, int y, int locZ)
     {
-        GetStaticStartZ(map, x, y, locZ, map.Tiles.GetStaticTiles(x, y), canSwim: false, cantWalk: false, out _, out _, out var zCenter);
-
-        return zCenter;
+        var source = new ServerColumnSource(map, staticOnly: true, includeMultis: false);
+        return TileMovementSolver.GetStartZ(ref source, new MoveRequest(x, y, locZ, 0), Walker).Center;
     }
 
     /// <summary>
@@ -192,244 +168,28 @@ public static class StepProbe
     /// </summary>
     public static int ComputeSwimStandingZ(Map map, int x, int y)
     {
-        if (map == null || map == Map.Internal || x < 0 || y < 0 || x >= map.Width || y >= map.Height)
-        {
-            return int.MinValue;
-        }
-
-        // Land tile flagged Wet — its center Z is the swim surface.
-        var landTile = map.Tiles.GetLandTile(x, y);
-        var landFlags = TileData.LandTable[landTile.ID & TileData.MaxLandValue].Flags;
-        if (!landTile.Ignored && (landFlags & TileFlag.Wet) != 0)
-        {
-            map.GetAverageZ(x, y, out _, out var landCenter, out _);
-            return landCenter;
-        }
-
-        // Otherwise scan statics for a wet surface.
-        foreach (var tile in map.Tiles.GetStaticTiles(x, y))
-        {
-            var data = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
-            if (data.Wet)
-            {
-                return tile.Z + data.CalcHeight;
-            }
-        }
-
-        return int.MinValue;
+        var source = new ServerColumnSource(map, staticOnly: true, includeMultis: false);
+        return TileMovementSolver.ComputeSwimStandingZ(ref source, x, y);
     }
 
-    /// <summary>
-    /// Mirrors GetStartZ from MovementImpl, parameterized by canSwim / cantWalk.
-    /// </summary>
-    private static void GetStaticStartZ(
-        Map map, int x, int y, int locZ, Map.StaticTileEnumerable tiles,
-        bool canSwim, bool cantWalk, out int zLow, out int zTop, out int zCenter
-    )
+    [System.Runtime.CompilerServices.InlineArray(16)]
+    private struct SurfaceBuffer
     {
-        var landTile = map.Tiles.GetLandTile(x, y);
-        var flags = TileData.LandTable[landTile.ID & TileData.MaxLandValue].Flags;
-        var impassable = (flags & TileFlag.Impassable) != 0;
-
-        // Mirrors MovementImpl: impassable + swim on water is OK; otherwise block on
-        // cantWalk or impassable.
-        var landBlocks = (cantWalk || impassable) && !(impassable && canSwim && (flags & TileFlag.Wet) != 0);
-
-        map.GetAverageZ(x, y, out var landZ, out var landCenter, out var landTop);
-
-        var considerLand = !landTile.Ignored;
-
-        zCenter = zLow = zTop = 0;
-        var isSet = false;
-
-        if (considerLand && !landBlocks && locZ >= landCenter)
-        {
-            zLow = landZ;
-            zCenter = landCenter;
-            zTop = landTop;
-            isSet = true;
-        }
-
-        foreach (var tile in tiles)
-        {
-            var id = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
-            var calcTop = tile.Z + id.CalcHeight;
-
-            if (isSet && calcTop < zCenter || locZ < calcTop || !id.Surface && !(canSwim && id.Wet))
-            {
-                continue;
-            }
-
-            zLow = tile.Z;
-            zCenter = calcTop;
-
-            var top = tile.Z + id.Height;
-
-            if (!isSet || top > zTop)
-            {
-                zTop = top;
-            }
-
-            isSet = true;
-        }
-
-        if (!isSet)
-        {
-            zLow = zTop = locZ;
-        }
-        else if (locZ > zTop)
-        {
-            zTop = locZ;
-        }
+        private int _first;
     }
 
-    /// <summary>
-    /// Mirrors MovementImpl.Check for static tiles only, parameterized by canSwim / cantWalk.
-    /// Items and mobile collision phases are omitted.
-    /// </summary>
-    private static bool CheckStaticStep(
-        Map map, int x, int y, Map.StaticTileEnumerable tiles, int startZ, int startTop,
-        bool canSwim, bool cantWalk, out int newZ
-    )
+    private struct SurfaceVisitor : ITileVisitor
     {
-        newZ = 0;
+        public SurfaceBuffer Zs;
+        public int Count;
 
-        if (x < 0 || y < 0 || x >= map.Width || y >= map.Height)
+        public bool Visit(in TileItemSample tile)
         {
-            return false;
+            if (tile.IsSurface && !tile.IsImpassable)
+            {
+                Zs[Count++] = tile.BaseZ + tile.CalcHeight;
+            }
+            return Count < 16;
         }
-
-        var landTile = map.Tiles.GetLandTile(x, y);
-        var flags = TileData.LandTable[landTile.ID & TileData.MaxLandValue].Flags;
-        var impassable = (flags & TileFlag.Impassable) != 0;
-
-        var landBlocks = (cantWalk || impassable) && !(impassable && canSwim && (flags & TileFlag.Wet) != 0);
-
-        var considerLand = !landTile.Ignored;
-
-        map.GetAverageZ(x, y, out var landZ, out var landCenter, out _);
-
-        var moveIsOk = false;
-
-        var stepTop = startTop + StepHeight;
-        var checkTop = startZ + PersonHeight;
-
-        int testTop;
-
-        foreach (var tile in tiles)
-        {
-            var itemData = TileData.ItemTable[tile.ID & TileData.MaxItemValue];
-            var notWater = !itemData.Wet;
-
-            // Mirrors MovementImpl: skip if not a passable surface AND not swimmable water,
-            // OR if the mobile can't walk and this isn't water.
-            if ((!itemData.Surface || itemData.Impassable) && (!canSwim || notWater)
-                || cantWalk && notWater)
-            {
-                continue;
-            }
-
-            var itemZ = tile.Z;
-            var itemTop = itemZ;
-            var ourZ = itemZ + itemData.CalcHeight;
-            testTop = checkTop;
-
-            if (moveIsOk)
-            {
-                var cmp = Math.Abs(ourZ - startZ) - Math.Abs(newZ - startZ);
-
-                if (cmp > 0 || cmp == 0 && ourZ > newZ)
-                {
-                    continue;
-                }
-            }
-
-            if (ourZ + PersonHeight > testTop)
-            {
-                testTop = ourZ + PersonHeight;
-            }
-
-            if (!itemData.Bridge)
-            {
-                itemTop += itemData.Height;
-            }
-
-            if (stepTop < itemTop)
-            {
-                continue;
-            }
-
-            var landCheck = itemZ + Math.Min(itemData.Height, StepHeight);
-
-            if (considerLand && landCheck < landCenter && landCenter > ourZ && testTop > landZ)
-            {
-                continue;
-            }
-
-            if (StaticsBlockAt(map, x, y, ourZ, testTop))
-            {
-                continue;
-            }
-
-            newZ = ourZ;
-            moveIsOk = true;
-        }
-
-        if (!considerLand || landBlocks || stepTop < landZ)
-        {
-            return moveIsOk;
-        }
-
-        testTop = checkTop;
-
-        if (landCenter + PersonHeight > testTop)
-        {
-            testTop = landCenter + PersonHeight;
-        }
-
-        var shouldCheck = true;
-
-        if (moveIsOk)
-        {
-            var cmp = Math.Abs(landCenter - startZ) - Math.Abs(newZ - startZ);
-
-            if (cmp > 0 || cmp == 0 && landCenter > newZ)
-            {
-                shouldCheck = false;
-            }
-        }
-
-        if (shouldCheck && !StaticsBlockAt(map, x, y, landCenter, testTop))
-        {
-            newZ = landCenter;
-            moveIsOk = true;
-        }
-
-        return moveIsOk;
-    }
-
-    /// <summary>
-    /// Mirrors the static-tile portion of IsOk: returns true if any static tile at (x,y)
-    /// has ImpassableSurface and overlaps the vertical range (ourZ, testTop).
-    /// </summary>
-    private static bool StaticsBlockAt(Map map, int x, int y, int ourZ, int testTop)
-    {
-        foreach (var check in map.Tiles.GetStaticAndMultiTiles(x, y))
-        {
-            var itemData = TileData.ItemTable[check.ID & TileData.MaxItemValue];
-
-            if (itemData.ImpassableSurface)
-            {
-                var checkZ = check.Z;
-                var checkTop = checkZ + itemData.CalcHeight;
-
-                if (checkTop > ourZ && testTop > checkZ)
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 }

@@ -14,6 +14,8 @@
  *************************************************************************/
 
 using System;
+using Server.Buffers;
+using Uohd.Movement;
 using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -26,7 +28,7 @@ public static class OutgoingMobilePackets
     public const int BondedStatusPacketLength = 11;
     public const int DeathAnimationPacketLength = 13;
     // Standard 17 bytes plus the uohd fine sub-tile position and 16-way facing.
-    public const int MobileMovingPacketLength = 20;
+    public const int MobileMovingPacketLength = ClassicWire.MobileMovingExtendedLength;
 
     // Mobile Moving Packet plus 2 bytes for regular/stygian flags
     public const int MobileMovingPacketCacheByteLength = MobileMovingPacketLength + 2;
@@ -107,24 +109,14 @@ public static class OutgoingMobilePackets
     {
         if (buffer[0] == 0)
         {
-            var loc = m.Location;
             var hue = m.SolidHueOverride >= 0 ? m.SolidHueOverride : m.Hue;
-
-            var writer = new SpanWriter(buffer);
-            writer.Write((byte)0x77); // Packet ID
-            writer.Write(m.Serial);
-            writer.Write((short)m.Body);
-            writer.Write((short)loc.m_X);
-            writer.Write((short)loc.m_Y);
-            writer.Write((sbyte)loc.m_Z);
-            writer.Write((byte)m.Direction);
-            writer.Write((short)hue);
-            writer.Seek(2, SeekOrigin.Current); // packet flags and notoriety, set below per viewer
-            writer.Write((sbyte)m.SubX);
-            writer.Write((sbyte)m.SubY);
-            writer.Write((byte)m.FineFacing);
+            var value = new MobileMovingFields(m.Serial.Value, (ushort)m.Body, (ushort)m.X, (ushort)m.Y, (sbyte)m.Z,
+                (byte)m.Direction, (ushort)hue, packetFlags, (byte)noto, (sbyte)m.SubX, (sbyte)m.SubY, (byte)m.FineFacing);
+            ClassicPacketAdapter.Write(buffer, ClassicWire.MobileMovingId, ClassicPacketAdapter.Extended, value,
+                ClassicWire.TryWriteMobileMoving);
         }
 
+        // These two fields depend on the viewer, even on cache hits.
         buffer[15] = packetFlags;
         buffer[16] = (byte)noto;
     }
@@ -588,148 +580,68 @@ public static class OutgoingMobilePackets
 
     public static void SendMobileUpdate(this NetState ns, Mobile m)
     {
-        if (ns.CannotSendPackets())
-        {
-            return;
-        }
-
-        // Standard 19 bytes plus the uohd signed sub-position (two sbytes) and 16-way facing.
-        var writer = new SpanWriter(stackalloc byte[22]);
-        writer.Write((byte)0x20); // Packet ID
-        writer.Write(m.Serial);
-        writer.Write((short)m.Body);
-        writer.Write((byte)0);
-        writer.Write((short)(m.SolidHueOverride >= 0 ? m.SolidHueOverride : m.Hue));
-        writer.Write((byte)m.GetPacketFlags(ns.StygianAbyss));
-        writer.Write((short)m.X);
-        writer.Write((short)m.Y);
-        writer.Write((short)0);
-        writer.Write((byte)m.Direction);
-        writer.Write((sbyte)m.Z);
-        writer.Write((sbyte)m.SubX);
-        writer.Write((sbyte)m.SubY);
-        writer.Write((byte)m.FineFacing);
-
-        ns.Send(writer.Span);
+        if (ns.CannotSendPackets()) { return; }
+        Span<byte> bytes = stackalloc byte[ClassicWire.PlayerUpdateExtendedLength];
+        var value = new PlayerUpdateFields(m.Serial.Value, (ushort)m.Body, 0,
+            (ushort)(m.SolidHueOverride >= 0 ? m.SolidHueOverride : m.Hue), (byte)m.GetPacketFlags(ns.StygianAbyss),
+            (ushort)m.X, (ushort)m.Y, 0, (byte)m.Direction, (sbyte)m.Z, (sbyte)m.SubX, (sbyte)m.SubY, (byte)m.FineFacing);
+        ClassicPacketAdapter.Write(bytes, ClassicWire.PlayerUpdateId, ClassicPacketAdapter.Extended, value,
+            ClassicWire.TryWritePlayerUpdate);
+        ns.Send(bytes);
     }
 
     public static void SendMobileIncoming(this NetState ns, Mobile beholder, Mobile beheld)
     {
-        if (ns.CannotSendPackets())
-        {
-            return;
-        }
+        if (ns.CannotSendPackets()) { return; }
 
         Span<bool> layers = stackalloc bool[256];
         layers.Clear();
-
         var eq = beheld.Items;
-        // + 2 for the uohd fine sub-tile position and 16-way facing.
-        var maxLength = 26 + (eq.Count + 2) * 9;
-        var writer = new SpanWriter(stackalloc byte[maxLength]);
-        writer.Write((byte)0x78); // Packet ID
-        writer.Seek(2, SeekOrigin.Current);
-
-        var sa = ns.StygianAbyss;
-        var newPacket = ns.NewMobileIncoming;
-        var itemIdMask = newPacket ? 0xFFFF : 0x7FFF;
-
-        var hue = beheld.SolidHueOverride >= 0 ? beheld.SolidHueOverride : beheld.Hue;
-
-        writer.Write(beheld.Serial);
-        writer.Write((short)beheld.Body);
-        writer.Write((short)beheld.X);
-        writer.Write((short)beheld.Y);
-        writer.Write((sbyte)beheld.Z);
-        writer.Write((byte)beheld.Direction);
-        writer.Write((short)hue);
-        writer.Write((byte)beheld.GetPacketFlags(sa));
-        writer.Write((byte)Notoriety.Compute(beholder, beheld));
-        writer.Write((sbyte)beheld.SubX);
-        writer.Write((sbyte)beheld.SubY);
-        writer.Write((byte)beheld.FineFacing);
-
-        for (var i = 0; i < eq.Count; ++i)
+        var frame = new ClassicFraming(true, true, ns.HighSeas, ns.NewMobileIncoming, false);
+        int capacity = ClassicWire.MobileIncomingMinLength(frame) + (Math.Min(eq.Count, layers.Length) + 2) * 9;
+        var bytes = STArrayPool<byte>.Shared.Rent(capacity);
+        try
         {
-            var item = eq[i];
-            var layer = (byte)item.Layer;
-
-            if (item.Deleted || !beholder.CanSee(item) || layers[layer])
+            int solid = beheld.SolidHueOverride;
+            var header = new MobileIncomingFields(beheld.Serial.Value, (ushort)beheld.Body, (ushort)beheld.X,
+                (ushort)beheld.Y, (sbyte)beheld.Z, (byte)beheld.Direction, (ushort)(solid >= 0 ? solid : beheld.Hue),
+                (byte)beheld.GetPacketFlags(ns.StygianAbyss), (byte)Notoriety.Compute(beholder, beheld),
+                (sbyte)beheld.SubX, (sbyte)beheld.SubY, (byte)beheld.FineFacing);
+            if (!ClassicWire.TryWriteMobileIncomingHeader(bytes, 0, capacity, frame, header, out int pos))
             {
-                continue;
+                throw new InvalidOperationException("Invalid mobile header.");
             }
 
-            layers[layer] = true;
-            hue = beheld.SolidHueOverride >= 0 ? beheld.SolidHueOverride : item.Hue;
-
-            var itemID = item.ItemID & itemIdMask;
-            var writeHue = newPacket || hue != 0;
-
-            if (!newPacket && writeHue)
+            for (var i = 0; i < eq.Count; ++i)
             {
-                itemID |= 0x8000;
+                var item = eq[i];
+                int layer = (byte)item.Layer;
+                if (item.Deleted || !beholder.CanSee(item) || layers[layer]) { continue; }
+                layers[layer] = true;
+                pos = ClassicPacketAdapter.AddEquipment(bytes, pos, frame, item.Serial.Value, item.ItemID,
+                    item.Layer, solid >= 0 ? solid : item.Hue);
             }
-
-            writer.Write(item.Serial);
-            writer.Write((ushort)itemID);
-            writer.Write(layer);
-
-            if (writeHue)
+            if (beheld.HairItemID > 0 && !layers[(int)Layer.Hair])
             {
-                writer.Write((short)hue);
+                pos = ClassicPacketAdapter.AddEquipment(bytes, pos, frame, beheld.HairSerial.Value,
+                    beheld.HairItemID, Layer.Hair, solid >= 0 ? solid : beheld.HairHue);
             }
+            if (beheld.FacialHairItemID > 0 && !layers[(int)Layer.FacialHair])
+            {
+                pos = ClassicPacketAdapter.AddEquipment(bytes, pos, frame, beheld.FacialHairSerial.Value,
+                    beheld.FacialHairItemID, Layer.FacialHair, solid >= 0 ? solid : beheld.FacialHairHue);
+            }
+            if (!ClassicWire.TryWriteMobileIncomingTerminator(bytes, pos, capacity - pos, out int end) ||
+                !ClassicWire.FinalizeMobileIncoming(bytes, 0, pos + end, frame, out int total))
+            {
+                throw new InvalidOperationException("Invalid mobile equipment list.");
+            }
+            ns.Send(bytes.AsSpan(0, total));
         }
-
-        if (beheld.HairItemID > 0 && !layers[(int)Layer.Hair])
+        finally
         {
-            layers[(int)Layer.Hair] = true;
-            hue = beheld.SolidHueOverride >= 0 ? beheld.SolidHueOverride : beheld.HairHue;
-
-            var itemID = beheld.HairItemID & itemIdMask;
-            var writeHue = newPacket || hue != 0;
-
-            if (!newPacket && writeHue)
-            {
-                itemID |= 0x8000;
-            }
-
-            writer.Write(beheld.HairSerial);
-            writer.Write((ushort)itemID);
-            writer.Write((byte)Layer.Hair);
-
-            if (writeHue)
-            {
-                writer.Write((short)hue);
-            }
+            STArrayPool<byte>.Shared.Return(bytes);
         }
-
-        if (beheld.FacialHairItemID > 0 && !layers[(int)Layer.FacialHair])
-        {
-            layers[(int)Layer.FacialHair] = true;
-            hue = beheld.SolidHueOverride >= 0 ? beheld.SolidHueOverride : beheld.FacialHairHue;
-
-            var itemID = beheld.FacialHairItemID & itemIdMask;
-            var writeHue = newPacket || hue != 0;
-
-            if (!newPacket && writeHue)
-            {
-                itemID |= 0x8000;
-            }
-
-            writer.Write(beheld.FacialHairSerial);
-            writer.Write((ushort)itemID);
-            writer.Write((byte)Layer.FacialHair);
-
-            if (writeHue)
-            {
-                writer.Write((short)hue);
-            }
-        }
-
-        writer.Write(0); // terminate
-
-        writer.WritePacketLength();
-        ns.Send(writer.Span);
         BedPoseVisible?.Invoke(ns, beheld);
     }
 }

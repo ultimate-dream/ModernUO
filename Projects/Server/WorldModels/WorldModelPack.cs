@@ -21,6 +21,158 @@ namespace Uohd.WorldModels
         public const int MaxDynamicShift = 11 * Scale;
         public const float MaxVertexCoord = 1024f;
         public const int PersonHeight = 16;
+
+        public const uint Version = 1;
+        public const int HeaderSize = 32;
+        public const int GraphicRecordSize = 48;
+        public const int VertexRecordSize = 32;
+        public const int IndexRecordSize = 2;
+        public const int BoundaryRecordSize = 28;
+        public const int MaxBoundaryPlane = 3;
+
+        /// <summary>
+        ///     Reads and validates the 32-byte UOWM header at the stream's current position, leaving
+        ///     the stream just after it. The stream must be seekable and hold exactly
+        ///     <c>32 + 48 g + 32 v + 2 i + 28 b</c> bytes from that position; every count must fit an int.
+        ///     Throws InvalidDataException (or ArgumentNullException) otherwise.
+        /// </summary>
+        public static WorldModelPackHeader ReadHeader(Stream stream)
+        {
+            if (stream == null)
+            {
+                throw new ArgumentNullException("stream");
+            }
+
+            if (!stream.CanSeek)
+            {
+                throw new InvalidDataException("World model pack stream must be seekable.");
+            }
+
+            long start = stream.Position;
+            long remaining = stream.Length - start;
+            if (start < 0 || remaining < HeaderSize)
+            {
+                throw new InvalidDataException("World model pack header is truncated.");
+            }
+
+            byte[] header = new byte[HeaderSize];
+            int read = 0;
+            while (read < HeaderSize)
+            {
+                int n = stream.Read(header, read, HeaderSize - read);
+                if (n <= 0)
+                {
+                    throw new InvalidDataException("World model pack header is truncated.");
+                }
+
+                read += n;
+            }
+
+            if (header[0] != (byte)'U' || header[1] != (byte)'O' || header[2] != (byte)'W' || header[3] != (byte)'M')
+            {
+                throw new InvalidDataException("Unsupported world model pack magic.");
+            }
+
+            if (ReadU32(header, 4) != Version)
+            {
+                throw new InvalidDataException("Unsupported world model pack version.");
+            }
+
+            uint graphics = ReadU32(header, 8);
+            uint vertices = ReadU32(header, 12);
+            uint indices = ReadU32(header, 16);
+            uint pages = ReadU32(header, 20);
+            uint boundaries = ReadU32(header, 24);
+            uint reserved = ReadU32(header, 28);
+            long expected = checked(HeaderSize + (long)GraphicRecordSize * graphics + (long)VertexRecordSize * vertices +
+                (long)IndexRecordSize * indices + (long)BoundaryRecordSize * boundaries);
+            if (expected != remaining)
+            {
+                throw new InvalidDataException("Invalid world model pack length.");
+            }
+
+            if (graphics > int.MaxValue || vertices > int.MaxValue || indices > int.MaxValue || boundaries > int.MaxValue)
+            {
+                throw new InvalidDataException("World model pack counts exceed the supported range.");
+            }
+
+            return new WorldModelPackHeader(start, graphics, vertices, indices, pages, boundaries, reserved);
+        }
+
+        /// <summary>
+        ///     Whether a graphic record is valid in its table: ids strictly ascending, an existing
+        ///     page, and vertex and index ranges inside the pack (64-bit sums, no overflow).
+        /// </summary>
+        public static bool IsValidGraphicRecord(in WorldModelPackHeader header, int recordIndex, ushort previousId,
+            ushort id, ushort page, uint firstVertex, uint vertexCount, uint firstIndex, uint indexCount)
+        {
+            return (recordIndex == 0 || previousId < id) &&
+                page < header.PageCount &&
+                (ulong)firstVertex + vertexCount <= header.VertexCount &&
+                (ulong)firstIndex + indexCount <= header.IndexCount;
+        }
+
+        /// <summary>Whether every index of a graphic's range is relative to, and inside, its own vertices.</summary>
+        public static bool AreValidRelativeIndices(ushort[] indices, uint firstIndex, uint indexCount, uint vertexCount)
+        {
+            if (indices == null || (ulong)firstIndex + indexCount > (ulong)indices.Length)
+            {
+                return false;
+            }
+
+            long end = (long)firstIndex + indexCount;
+            for (long k = firstIndex; k < end; k++)
+            {
+                if (indices[k] >= vertexCount)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Whether a boundary record names a plane 0..3 and an index range inside its graphic's.</summary>
+        public static bool IsValidBoundaryRecord(byte plane, uint firstIndex, uint indexCount, uint graphicIndexCount)
+        {
+            return plane <= MaxBoundaryPlane && (ulong)firstIndex + indexCount <= graphicIndexCount;
+        }
+
+        private static uint ReadU32(byte[] b, int o)
+        {
+            return (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24));
+        }
+    }
+
+    /// <summary>The validated counts of a UOWM v1 pack (all little-endian, unsigned on disk).</summary>
+    public readonly struct WorldModelPackHeader
+    {
+        /// <summary>Stream position of the header's first byte.</summary>
+        public readonly long Offset;
+        public readonly uint GraphicCount, VertexCount, IndexCount, PageCount, BoundaryCount, Reserved;
+
+        public WorldModelPackHeader(long offset, uint graphicCount, uint vertexCount, uint indexCount, uint pageCount,
+            uint boundaryCount, uint reserved)
+        {
+            Offset = offset;
+            GraphicCount = graphicCount;
+            VertexCount = vertexCount;
+            IndexCount = indexCount;
+            PageCount = pageCount;
+            BoundaryCount = boundaryCount;
+            Reserved = reserved;
+        }
+
+        /// <summary>Total pack length in bytes, header included.</summary>
+        public long Length
+        {
+            get
+            {
+                return WorldModelPack.HeaderSize + (long)WorldModelPack.GraphicRecordSize * GraphicCount +
+                    (long)WorldModelPack.VertexRecordSize * VertexCount + (long)WorldModelPack.IndexRecordSize * IndexCount +
+                    (long)WorldModelPack.BoundaryRecordSize * BoundaryCount;
+            }
+        }
     }
 
     public struct PackedGraphic
@@ -164,51 +316,11 @@ namespace Uohd.WorldModels
 
         public static WorldModelData Load(Stream stream)
         {
-            if (stream == null)
-            {
-                throw new ArgumentNullException("stream");
-            }
-
-            if (!stream.CanSeek)
-            {
-                throw new InvalidDataException("World model pack stream must be seekable.");
-            }
-
-            long startPos = stream.Position;
-            long remaining = stream.Length - startPos;
-            if (remaining < 32L)
-            {
-                throw new InvalidDataException("World model pack header is truncated.");
-            }
-
-            byte[] header = new byte[32];
-            ReadExact(stream, header, 0, 32);
-            if (header[0] != (byte)'U' || header[1] != (byte)'O' || header[2] != (byte)'W' || header[3] != (byte)'M')
-            {
-                throw new InvalidDataException("Unsupported world model pack magic.");
-            }
-
-            uint version = ReadUInt32LE(header, 4);
-            if (version != 1u)
-            {
-                throw new InvalidDataException("Unsupported world model pack version.");
-            }
-
-            uint graphicCountU = ReadUInt32LE(header, 8);
-            uint vertexCountU = ReadUInt32LE(header, 12);
-            uint indexCountU = ReadUInt32LE(header, 16);
-            uint pageCountU = ReadUInt32LE(header, 20);
-            uint boundaryCountU = ReadUInt32LE(header, 24);
-
-            long expectedLength = 32L + 48L * graphicCountU + 32L * vertexCountU + 2L * indexCountU + 28L * boundaryCountU;
-            if (expectedLength != remaining)
-            {
-                throw new InvalidDataException("Invalid world model pack length.");
-            }
-
-            int graphicCount = checked((int)graphicCountU);
-            int vertexCount = checked((int)vertexCountU);
-            int indexCount = checked((int)indexCountU);
+            WorldModelPackHeader packHeader = WorldModelPack.ReadHeader(stream);
+            uint boundaryCountU = packHeader.BoundaryCount;
+            int graphicCount = (int)packHeader.GraphicCount;
+            int vertexCount = (int)packHeader.VertexCount;
+            int indexCount = (int)packHeader.IndexCount;
 
             PackedGraphic[] graphics = new PackedGraphic[graphicCount];
             int[] indexById = new int[65536];
@@ -236,10 +348,8 @@ namespace Uohd.WorldModels
                     uint flags = ReadUInt32LE(buffer, o + 44);
 
                     int gi = gRead + i;
-                    if ((gi > 0 && graphics[gi - 1].Id >= id) ||
-                        page >= pageCountU ||
-                        (ulong)firstVertex + vCount > vertexCountU ||
-                        (ulong)firstIndex + iCount > indexCountU)
+                    if (!WorldModelPack.IsValidGraphicRecord(packHeader, gi, gi > 0 ? graphics[gi - 1].Id : (ushort)0,
+                        id, page, firstVertex, vCount, firstIndex, iCount))
                     {
                         throw new InvalidDataException("Invalid world model graphic table.");
                     }
@@ -415,13 +525,9 @@ namespace Uohd.WorldModels
             for (int gi = 0; gi < graphics.Length; gi++)
             {
                 PackedGraphic g = graphics[gi];
-                int endIdx = g.FirstIndex + g.IndexCount;
-                for (int k = g.FirstIndex; k < endIdx; k++)
+                if (!WorldModelPack.AreValidRelativeIndices(indices, (uint)g.FirstIndex, (uint)g.IndexCount, (uint)g.VertexCount))
                 {
-                    if (indices[k] >= g.VertexCount)
-                    {
-                        throw new InvalidDataException("Invalid relative index in world model graphic.");
-                    }
+                    throw new InvalidDataException("Invalid relative index in world model graphic.");
                 }
 
                 if (g.VertexCount == 0)

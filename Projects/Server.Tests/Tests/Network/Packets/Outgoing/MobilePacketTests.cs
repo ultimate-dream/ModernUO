@@ -339,4 +339,37 @@ public class MobilePacketTests
 
         PacketAssert.Sends(new RemoveEntity(e), ns => ns.SendRemoveEntity(e));
     }
+
+    [Fact]
+    public void MovingCachePatchesOnlyViewerFields()
+    {
+        var m = CreateMobileWithStats();
+        m.SetFineFacing(11);
+        var bytes = new byte[22];
+        OutgoingMobilePackets.CreateMobileMoving(bytes, m, 3, 0x40);
+        var expected = (byte[])bytes.Clone();
+        expected[15] = 0x80;
+        expected[16] = 5;
+        m.SetFineFacing(2);
+        OutgoingMobilePackets.CreateMobileMoving(bytes, m, 5, 0x80);
+        Assert.Equal(expected, bytes);
+        Assert.Equal(11, bytes[19]);
+    }
+
+    [Theory]
+    [InlineData(ProtocolChanges.None, 7, 33)]
+    [InlineData(ProtocolChanges.NewMobileIncoming, 0x8007, 35)]
+    public void IncomingMasksOnlyLegacyGraphics(ProtocolChanges changes, int expectedGraphic, int length)
+    {
+        using var state = PacketTestUtilities.CreateTestNetState();
+        state.ProtocolChanges = changes;
+        var m = CreateMobileWithStats();
+        m.HairItemID = 0x8007;
+        state.SendMobileIncoming(m, m);
+        var bytes = state.SendBuffer.GetReadSpan();
+        Assert.Equal(length, bytes.Length);
+        Assert.Equal(length, bytes[2]);
+        Assert.Equal(expectedGraphic, (bytes[26] << 8) | bytes[27]);
+        Assert.Equal((byte)Layer.Hair, bytes[28]);
+    }
 }

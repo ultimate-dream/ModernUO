@@ -13,6 +13,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>. *
  *************************************************************************/
 
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
@@ -20,6 +21,10 @@ namespace Server.Network
 {
     public static class EntityPackets
     {
+        public const int MaxRecordsPerBundle =
+            (ushort.MaxValue - PacketContainerBuilder.MinPacketLength) / OutgoingEntityPackets.BundledWorldEntityLength;
+        private const int MaxInitialStackBytes = 1024;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SendBatchEntities(this NetState ns, IReadOnlyCollection<IEntity> entities) =>
             ns.SendBatchEntities(entities, entities.Count);
@@ -31,22 +36,43 @@ namespace Server.Network
                 return;
             }
 
-            var minLength = PacketContainerBuilder.MinPacketLength
-                            + OutgoingEntityPackets.MaxWorldEntityPacketLength
-                            * estimatedCount;
+            long estimatedLength = PacketContainerBuilder.MinPacketLength
+                                   + (long)OutgoingEntityPackets.BundledWorldEntityLength * Math.Max(0, estimatedCount);
+            int stackLength = (int)Math.Clamp(estimatedLength, PacketContainerBuilder.MinPacketLength, MaxInitialStackBytes);
+            Span<byte> initialBuffer = stackalloc byte[stackLength];
 
-            using var builder = new PacketContainerBuilder(stackalloc byte[minLength]);
+            var builder = new PacketContainerBuilder(initialBuffer);
+            var chunkCount = 0;
+            var sentAny = false;
 
-            var buffer = builder.GetSpan(OutgoingEntityPackets.MaxWorldEntityPacketLength);
-
-            foreach (var entity in entities)
+            try
             {
-                buffer.InitializePacket();
-                var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true, uohdFields: false);
-                builder.Advance(bytesWritten);
-            }
+                foreach (var entity in entities)
+                {
+                    if (chunkCount == MaxRecordsPerBundle)
+                    {
+                        ns.Send(builder.Finalize());
+                        builder.Dispose();
+                        builder = new PacketContainerBuilder(initialBuffer);
+                        chunkCount = 0;
+                        sentAny = true;
+                    }
 
-            ns.Send(builder.Finalize());
+                    var buffer = builder.GetSpan(OutgoingEntityPackets.BundledWorldEntityLength).InitializePacket();
+                    var bytesWritten = OutgoingEntityPackets.CreateWorldEntity(buffer, entity, true, uohdFields: false);
+                    builder.Advance(bytesWritten);
+                    chunkCount++;
+                }
+
+                if (chunkCount > 0 || !sentAny)
+                {
+                    ns.Send(builder.Finalize());
+                }
+            }
+            finally
+            {
+                builder.Dispose();
+            }
         }
     }
 }

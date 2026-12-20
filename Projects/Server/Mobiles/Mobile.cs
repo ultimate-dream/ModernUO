@@ -26,6 +26,8 @@ using Server.Network;
 using Server.Prompts;
 using Server.Targeting;
 using System;
+using Uohd.Movement;
+using Uohd.WorldModels;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -4135,22 +4137,22 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     // FineFacing is 0..15 clockwise from north, so even values are the legacy Directions
     // (fine = direction * 2) and an odd value's legacy Direction is the counter-clockwise
     // neighbour (fine / 2).
-    public const int FineUnitsPerTile = 22;
-    public const sbyte FineCenter = 0;
-    public const int FineMin = -FineUnitsPerTile / 2;
-    public const int FineMax = FineUnitsPerTile / 2 - 1;
-    public const int FineFacingCount = 16;
+    public const int FineUnitsPerTile = FineGrid.UnitsPerTile;
+    public const sbyte FineCenter = FineGrid.Center;
+    public const int FineMin = FineGrid.MinSub;
+    public const int FineMax = FineGrid.MaxSub;
+    public const int FineFacingCount = FineDirection.Count;
 
     // Default fine step (6 units, about a quarter tile): even, so odd 16-way directions get an
     // exact half step on their minor axis.
-    public const int FineStepDefault = 6;
+    public const int FineStepDefault = FineGrid.DefaultStep;
 
     public int SubX => _subX;
     public int SubY => _subY;
 
     /// <summary>The sub-position on the retired 16x16 grid (0..15, centre 8), for old saves.</summary>
     public static int FromLegacySub16(int sub16) =>
-        Math.Clamp((int)Math.Round((sub16 - 8) * FineUnitsPerTile / 16.0), FineMin, FineMax);
+        FineGrid.FromLegacySub16(sub16);
 
     public virtual bool UsesFinePosition => true;
     public bool AllowsSubTileMovement => !Player || CalcMoves.SubTileEnabled;
@@ -4164,7 +4166,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         get
         {
             var dir = (int)(m_Direction & Direction.Mask);
-            return AllowsSubTileMovement && _fineFacing >> 1 == dir ? _fineFacing : dir * 2;
+            return FineDirection.Resolve(AllowsSubTileMovement ? _fineFacing : -1, dir);
         }
     }
 
@@ -4175,7 +4177,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     public void SetFineFacing(int fine)
     {
         fine &= FineFacingCount - 1;
-        Direction = (Direction)(fine >> 1) | (m_Direction & Direction.Running);
+        Direction = (Direction)FineDirection.ToLegacy(fine) | (m_Direction & Direction.Running);
         _fineFacing = (byte)fine;
     }
 
@@ -4183,7 +4185,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     private int FineStep => AllowsSubTileMovement && _fineStepRequest > 0 ? _fineStepRequest : FineUnitsPerTile;
 
     private int GetRequestedFineDirection(Direction d) =>
-        AllowsSubTileMovement && _fineDirectionRequest >= 0 ? _fineDirectionRequest : (int)(d & Direction.Mask) * 2;
+        AllowsSubTileMovement && _fineDirectionRequest >= 0 ? _fineDirectionRequest : FineDirection.FromLegacy((int)d);
 
     public void ResetSubPosition()
     {
@@ -4254,12 +4256,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             return (d & Direction.Mask) != (m_Direction & Direction.Mask) ? ComputeMovementSpeed(d) : CalcMoves.TurnDelay;
         }
 
-        var delay = Player && Alive && Body.IsHuman && !Mounted && !Flying &&
-            Server.Movement.Movement.IsWetSupportAt(Map, Location)
-            ? Uohd.Movement.SwimPace.TileDuration((d & Direction.Running) != 0)
+        var delay = CalcMoves.Swimming(this, Map, Location).UseSwimPace
+            ? MoveTiming.TileDuration(MovementRates.Default, (d & Direction.Running) != 0, false, true)
             : ComputeMovementSpeed(d);
-
-        return UsesFinePosition ? Math.Max(1, delay * FineStep / FineUnitsPerTile) : delay;
+        return MoveTiming.RequestDelay(delay, FineStep, UsesFinePosition, false, 0);
     }
 
     /// <summary>
@@ -4269,50 +4269,23 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     /// </summary>
     public static void GetFineStepDelta(int fineDir, int step, out int dx, out int dy)
     {
-        int ax = 0, ay = 0;
-        CalcMoves.Offset((Direction)(fineDir >> 1), ref ax, ref ay);
-
-        if ((fineDir & 1) == 0)
-        {
-            dx = ax * step;
-            dy = ay * step;
-            return;
-        }
-
-        int bx = 0, by = 0;
-        CalcMoves.Offset((Direction)(((fineDir >> 1) + 1) & 7), ref bx, ref by);
-
-        dx = (ax + bx) * step / 2;
-        dy = (ay + by) * step / 2;
+        var delta = FineDirection.GetDelta(fineDir, step);
+        dx = delta.X;
+        dy = delta.Y;
     }
 
     public static Direction GetDirectionFromDelta(int dx, int dy) =>
-        (dx, dy) switch
-        {
-            (> 0, < 0) => Direction.Right,
-            (> 0, > 0) => Direction.Down,
-            (> 0, _)   => Direction.East,
-            (< 0, < 0) => Direction.Up,
-            (< 0, > 0) => Direction.Left,
-            (< 0, _)   => Direction.West,
-            (_, < 0)   => Direction.North,
-            _          => Direction.South
-        };
+        dx == 0 && dy == 0 ? Direction.South : (Direction)FineDirection.CrossingDirection(dx, dy);
 
     // Advances the sub-tile position by the pending fine step; returns the tile delta (-1..1 per
     // axis) the step crosses into, or 0,0 if it stays in the tile.
     private void ComputeFineStep(int fineDir, out int newSubX, out int newSubY, out int tileDx, out int tileDy)
     {
-        GetFineStepDelta(fineDir, FineStep, out var dx, out var dy);
-
-        var fx = _subX + dx;
-        var fy = _subY + dy;
-
-        tileDx = fx < FineMin ? -1 : fx > FineMax ? 1 : 0;
-        tileDy = fy < FineMin ? -1 : fy > FineMax ? 1 : 0;
-
-        newSubX = fx - tileDx * FineUnitsPerTile;
-        newSubY = fy - tileDy * FineUnitsPerTile;
+        var step = FineGrid.Advance(_subX, _subY, (byte)fineDir, FineStep);
+        newSubX = step.SubX;
+        newSubY = step.SubY;
+        tileDx = step.TileDX;
+        tileDy = step.TileDY;
     }
 
     // A fine step that stays inside the current tile: the mobile-state checks of CanMove, without
@@ -4601,7 +4574,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                     newSubX + tileDx * FineUnitsPerTile - _subX,
                     newSubY + tileDy * FineUnitsPerTile - _subY,
                     _bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius,
-                    CanSwim || (Player && Alive && Body.IsHuman && !Mounted && !Flying && CalcMoves.IsWetSupportAt(m_Map, oldLocation))
+                    CalcMoves.Swimming(this, m_Map, oldLocation).SweepAsSwimming
                 ))
             {
                 return false;
@@ -4637,10 +4610,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 // above has checked it against them with the body's disc. A point body (an AI tile
                 // move, radius 0) sweeps only a line, which could thread a table's tile between its
                 // footprint's cells: it takes the classic tile check, as classic tile moves do.
-                if ((_bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius) > 0)
-                {
-                    CalcMoves.SetFineTarget(targetX, targetY);
-                }
+                var previous = CalcMoves.CurrentTarget;
+                var body = new FineBody(X, Y, Z, _subX, _subY,
+                    UsesFinePosition ? (_bodyRadiusRequest >= 0 ? _bodyRadiusRequest : FineBodyRadius) : 0);
+                CalcMoves.CurrentTarget = FineTarget.ForCrossing(body, targetX, targetY);
 
                 try
                 {
@@ -4651,7 +4624,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                 }
                 finally
                 {
-                    CalcMoves.ClearFineTarget();
+                    CalcMoves.CurrentTarget = previous;
                 }
             }
 
@@ -4789,12 +4762,9 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
     public virtual int ComputeMovementSpeed(Direction dir, bool checkTurning = true)
     {
-        if (Mounted)
-        {
-            return (dir & Direction.Running) != 0 ? CalcMoves.RunMountDelay : CalcMoves.WalkMountDelay;
-        }
-
-        return (dir & Direction.Running) != 0 ? CalcMoves.RunFootDelay : CalcMoves.WalkFootDelay;
+        var rates = new MovementRates(CalcMoves.WalkFootDelay, CalcMoves.RunFootDelay,
+            CalcMoves.WalkMountDelay, CalcMoves.RunMountDelay);
+        return MoveTiming.TileDuration(rates, (dir & Direction.Running) != 0, Mounted, false);
     }
 
     /// <summary>

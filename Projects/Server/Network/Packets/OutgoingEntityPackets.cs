@@ -17,6 +17,7 @@ using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using Server.Items;
+using Uohd.Movement;
 
 namespace Server.Network;
 
@@ -25,7 +26,8 @@ public static class OutgoingEntityPackets
     public const int OPLPacketLength = 9;
     public const int RemoveEntityLength = 5;
     // 26-byte High Seas form plus the uohd tail: sub-tile position, model ID, fine facing.
-    public const int MaxWorldEntityPacketLength = 31;
+    public const int MaxWorldEntityPacketLength = ClassicWire.WorldObjectExtendedLength;
+    public const int BundledWorldEntityLength = ClassicWire.WorldObjectHighSeasLength;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CreateOPLInfo(Span<byte> buffer, Item item) =>
@@ -92,14 +94,10 @@ public static class OutgoingEntityPackets
     /// </param>
     public static int CreateWorldEntity(Span<byte> buffer, IEntity entity, bool isHS, bool uohdFields = true)
     {
-        if (buffer[0] != 0)
-        {
-            return buffer.Length;
-        }
-
-        var writer = new SpanWriter(buffer);
-        writer.Write((byte)0xF3); // Packet ID
-        writer.Write((short)0x1); // command
+        var frame = new ClassicFraming(uohdFields, false, isHS, false, !uohdFields);
+        int length = ClassicWire.PacketLength(ClassicWire.WorldObjectId, PacketDirection.ServerToClient, frame);
+        if (buffer.Length < length) { throw new ArgumentException("World record buffer too small.", nameof(buffer)); }
+        if (buffer[0] != 0) { return length; }
 
         var type = 0;
         var gfx = 0;
@@ -132,58 +130,15 @@ public static class OutgoingEntityPackets
             flags = mobile.GetPacketFlags(true);
         }
 
-        writer.Write((byte)type);
-        writer.Write(entity.Serial);
-        writer.Write((ushort)gfx);
-        writer.Write((byte)0);
-
-        writer.Write((short)amount); // Min
-        writer.Write((short)amount); // Max
-
-        writer.Write((short)(entity.X & 0x7FFF));
-        writer.Write((short)(entity.Y & 0x3FFF));
-        writer.Write((sbyte)entity.Z);
-
-        writer.Write(light);
-        writer.Write((short)hue);
-        writer.Write((byte)flags);
-
-        if (isHS)
+        var (sx, sy, model, facing) = entity switch
         {
-            writer.Write((short)0);
-
-            if (uohdFields)
-            {
-                switch (entity)
-                {
-                    case Item i:
-                        {
-                            writer.Write((sbyte)i.SubX);
-                            writer.Write((sbyte)i.SubY);
-                            writer.Write(i.ModelID);
-                            writer.Write(i.FineFacing);
-                            break;
-                        }
-                    case Mobile m:
-                        {
-                            writer.Write((sbyte)m.SubX);
-                            writer.Write((sbyte)m.SubY);
-                            writer.Write((ushort)0);
-                            writer.Write((byte)m.FineFacing);
-                            break;
-                        }
-                    default:
-                        {
-                            writer.Write((sbyte)Mobile.FineCenter);
-                            writer.Write((sbyte)Mobile.FineCenter);
-                            writer.Write((ushort)0);
-                            writer.Write(Item.FineFacingNone);
-                            break;
-                        }
-                }
-            }
-        }
-
-        return writer.Position;
+            Item i => (i.SubX, i.SubY, i.ModelID, i.FineFacing),
+            Mobile m => (m.SubX, m.SubY, (ushort)0, (byte)m.FineFacing),
+            _ => (0, 0, (ushort)0, Item.FineFacingNone)
+        };
+        var value = new WorldObjectFields((byte)type, entity.Serial.Value, (ushort)gfx, 0,
+            (ushort)amount, (ushort)amount, (ushort)(entity.X & 0x7FFF), (ushort)(entity.Y & 0x3FFF),
+            (sbyte)entity.Z, light, (ushort)hue, (byte)flags, 0, (sbyte)sx, (sbyte)sy, model, facing);
+        return ClassicPacketAdapter.Write(buffer, ClassicWire.WorldObjectId, frame, value, ClassicWire.TryWriteWorldObject);
     }
 }

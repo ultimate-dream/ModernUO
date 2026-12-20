@@ -14,6 +14,7 @@
  *************************************************************************/
 
 using System.Buffers;
+using Uohd.Movement;
 using System.IO;
 using Server.Collections;
 using Server.Items;
@@ -27,7 +28,8 @@ public static class IncomingItemPackets
     {
         IncomingPackets.Register(0x07, 7, true, &LiftReq);
         // uohd: container-grid (6.0.1.7+) clients append the grid index and a fine sub-tile position.
-        IncomingPackets.Register(new ContainerGridPacketHandler(0x08, 14, &DropReq, gridExtraLength: 3));
+        IncomingPackets.Register(new ContainerGridPacketHandler(0x08, ClassicWire.DropRequestLength, &DropReq,
+            gridExtraLength: ClassicWire.DropRequestGridExtendedLength - ClassicWire.DropRequestLength));
         IncomingPackets.Register(0x13, 10, true, &EquipReq);
         IncomingPackets.Register(0xEC, 0, false, &EquipMacro);
         IncomingPackets.Register(0xED, 0, false, &UnequipMacro);
@@ -69,40 +71,14 @@ public static class IncomingItemPackets
 
     public static void DropReq(NetState state, SpanReader reader)
     {
-        var serial = (Serial)reader.ReadUInt32();
-        int x = reader.ReadInt16();
-        int y = reader.ReadInt16();
-        int z = reader.ReadSByte();
-        var hasSub = false;
-        int subX = 0, subY = 0;
-
-        if (state.ContainerGridLines)
-        {
-            reader.ReadByte(); // Grid Location?
-        }
-
-        var dest = (Serial)reader.ReadUInt32();
-
-        if (state.ContainerGridLines)
-        {
-            // uohd signed sub-position for ground drops, -11..+10 (PROTOCOL.md)
-            subX = reader.ReadSByte();
-            subY = reader.ReadSByte();
-            hasSub = true;
-        }
-
-        var loc = new Point3D(x, y, z);
-
-        var from = state.Mobile;
-
-        // The dropped item picks up the requested sub-position if this drop moves it into the world.
-        var dropped = hasSub ? World.FindItem(serial) : null;
-
-        dropped?.RequestFineDrop(subX, subY);
-
+        bool grid = state.ContainerGridLines;
+        if (!ClassicPacketAdapter.ReadDrop(reader, grid, out var drop)) { return; }
+        var loc = new Point3D((short)drop.X, (short)drop.Y, drop.Z);
+        var dropped = grid ? World.FindItem((Serial)drop.Serial) : null;
+        dropped?.RequestFineDrop(drop.SubX, drop.SubY);
         try
         {
-            DropItemTo(from, loc, dest);
+            DropItemTo(state.Mobile, loc, (Serial)drop.Destination);
         }
         finally
         {

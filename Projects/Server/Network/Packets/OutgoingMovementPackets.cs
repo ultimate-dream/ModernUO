@@ -13,6 +13,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>. *
  *************************************************************************/
 
+using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using Uohd.Movement;
@@ -52,29 +53,25 @@ public static class OutgoingMovementPackets
         });
     }
 
-    public static void SendMovementAck(this NetState ns, int seq, Mobile m) =>
-        ns?.Send(stackalloc byte[] { 0x22, (byte)seq, (byte)Notoriety.Compute(m, m), (byte)(sbyte)m.SubX, (byte)(sbyte)m.SubY });
+    public static void SendMovementAck(this NetState ns, int seq, Mobile m)
+    {
+        if (ns.CannotSendPackets()) { return; }
+        Span<byte> bytes = stackalloc byte[ClassicWire.MoveAckExtendedLength];
+        var value = new MoveAckFields((byte)seq, (byte)Notoriety.Compute(m, m), (sbyte)m.SubX, (sbyte)m.SubY);
+        ClassicPacketAdapter.Write(bytes, ClassicWire.MoveAckId, ClassicPacketAdapter.Extended, value,
+            ClassicWire.TryWriteMoveAck);
+        ns.Send(bytes);
+    }
 
     public static void SendMovementRej(this NetState ns, int seq, Mobile m)
     {
-        if (ns.CannotSendPackets())
-        {
-            return;
-        }
-
-        // Standard 8 bytes plus the uohd signed sub-position (two sbytes) and 16-way facing.
-        var writer = new SpanWriter(stackalloc byte[11]);
-        writer.Write((byte)0x21); // Packet ID
-        writer.Write((byte)seq);
-        writer.Write((short)m.X);
-        writer.Write((short)m.Y);
-        writer.Write((byte)m.Direction);
-        writer.Write((sbyte)m.Z);
-        writer.Write((sbyte)m.SubX);
-        writer.Write((sbyte)m.SubY);
-        writer.Write((byte)m.FineFacing);
-
-        ns.Send(writer.Span);
+        if (ns.CannotSendPackets()) { return; }
+        Span<byte> bytes = stackalloc byte[ClassicWire.MoveRejectExtendedLength];
+        var value = new MoveRejectFields((byte)seq, (ushort)m.X, (ushort)m.Y, (byte)m.Direction,
+            (sbyte)m.Z, (sbyte)m.SubX, (sbyte)m.SubY, (byte)m.FineFacing);
+        ClassicPacketAdapter.Write(bytes, ClassicWire.MoveRejectId, ClassicPacketAdapter.Extended, value,
+            ClassicWire.TryWriteMoveReject);
+        ns.Send(bytes);
     }
 
     public static void SendTimeSyncResponse(this NetState ns)

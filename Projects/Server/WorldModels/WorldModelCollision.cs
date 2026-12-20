@@ -61,6 +61,9 @@ namespace Uohd.WorldModels
         }
 
         private static readonly object _compileLock = new object();
+        private static readonly object _loadLock = new object();
+        private static readonly Func<object, string, Stream> _open = OpenPack;
+        private static ModelLoadState _loadState;
         private static State _state;
 
         public static bool Loaded
@@ -127,6 +130,28 @@ namespace Uohd.WorldModels
             }
         }
 
+        private static Stream OpenPack(object unused, string path)
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+
+        // Adapter entry point for cached searches. Explicit Load/Clear calls reset
+        // search history, and a missing search never evicts an injected test model.
+        public static ModelLoadResult Ensure(in ModelSearch search)
+        {
+            lock (_loadLock)
+            {
+                ModelLoadResult result = WorldModelLoader.Ensure(search, _loadState, null, _open);
+                if (result.Data != _loadState.Data)
+                {
+                    string path = result.State.FromDisk ? Path.GetFullPath(result.State.Path) : null;
+                    Volatile.Write(ref _state, result.Data == null ? null : new State(result.Data, path));
+                }
+                _loadState = result.State;
+                return result;
+            }
+        }
+
         public static bool Load(string path)
         {
             if (string.IsNullOrEmpty(path) || !File.Exists(path))
@@ -137,12 +162,16 @@ namespace Uohd.WorldModels
 
             string fullPath = Path.GetFullPath(path);
             WorldModelData data;
-            using (FileStream fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (Stream fs = OpenPack(null, fullPath))
             {
                 data = WorldModelData.Load(fs);
             }
 
-            Volatile.Write(ref _state, new State(data, fullPath));
+            lock (_loadLock)
+            {
+                _loadState = new ModelLoadState(null, fullPath, ModelLoadStatus.None, true, data);
+                Volatile.Write(ref _state, new State(data, fullPath));
+            }
             return true;
         }
 
@@ -154,12 +183,20 @@ namespace Uohd.WorldModels
                 return;
             }
 
-            Volatile.Write(ref _state, new State(data, null));
+            lock (_loadLock)
+            {
+                _loadState = ModelLoadState.InMemory(data);
+                Volatile.Write(ref _state, new State(data, null));
+            }
         }
 
         public static void Clear()
         {
-            Volatile.Write(ref _state, null);
+            lock (_loadLock)
+            {
+                _loadState = default(ModelLoadState);
+                Volatile.Write(ref _state, null);
+            }
         }
 
         public static bool HasModel(int graphic)
