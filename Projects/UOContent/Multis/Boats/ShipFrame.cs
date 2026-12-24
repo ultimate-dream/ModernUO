@@ -171,9 +171,54 @@ namespace Uohd.Ships
         public const int Radius = 8;
         private const double Epsilon = 1e-7;
         private readonly int[] _lo = new int[2 * Radius + 1], _hi = new int[2 * Radius + 1];
+        private readonly (double X, double Y)[] _outline = new (double, double)[2 * (Bow.Length + Stern.Length)];
 
         public int Left(int y) => _lo[y + Radius];
         public int Right(int y) => _hi[y + Radius];
+
+        // Area in square tiles. A retreat of a few fine units can leave every
+        // occupied tile unchanged. Integrate the signed width under each edge
+        // clipped to the tile's row, so even a partial retreat is measurable.
+        public double OverlapArea(int x, int y)
+        {
+            double area = 0;
+            var a = _outline[_outline.Length - 1];
+            foreach (var b in _outline)
+            {
+                double lo = Math.Max(y - .5, Math.Min(a.Y, b.Y));
+                double hi = Math.Min(y + .5, Math.Max(a.Y, b.Y));
+                if (hi > lo)
+                {
+                    double slope = (b.X - a.X) / (b.Y - a.Y);
+                    double left = x - .5;
+                    double u = a.X + (lo - a.Y) * slope - left;
+                    double v = a.X + (hi - a.Y) * slope - left;
+                    area += (b.Y > a.Y ? hi - lo : lo - hi) * MeanWidth(Math.Min(u, v), Math.Max(u, v));
+                }
+                a = b;
+            }
+            return Math.Abs(area);
+        }
+
+        // Mean of a linear width clamped to [0, 1]. Between the two tile
+        // boundaries it forms a trapezoid, beyond the right one a rectangle.
+        private static double MeanWidth(double lo, double hi)
+        {
+            if (hi <= 0)
+            {
+                return 0;
+            }
+            if (lo >= 1)
+            {
+                return 1;
+            }
+            if (lo >= 0 && hi <= 1)
+            {
+                return (lo + hi) * .5;
+            }
+            double a = Math.Max(0, lo), b = Math.Min(1, hi);
+            return ((b - a) * (b + a) * .5 + Math.Max(0, hi - 1)) / (hi - lo);
+        }
 
         // Clip both sides of the outline to each tile row. A shared boundary
         // with a quay is legal. Even a narrow corner crossing it is occupied.
@@ -205,7 +250,6 @@ namespace Uohd.Ships
                 _hi[i] = -Radius - 1;
             }
             double radians = heading * (Math.PI / 1800), c = Math.Cos(radians), s = Math.Sin(radians);
-            double prevX = 0, prevY = 0, startX = 0, startY = 0;
             int count = Bow.Length + Stern.Length;
             for (int i = 0; i < count * 2; i++)
             {
@@ -213,20 +257,15 @@ namespace Uohd.Ships
                 int k = j - Bow.Length;
                 double u = (i < count ? 1 : -1) * (k < 0 ? Bow[j] : Stern[k]) / 22;
                 double v = k < 0 ? -hold - 1.5 + .5 * j : -tiller - 1.5 + .5 * k;
-                double px = x + c * u - s * v, py = y + s * u + c * v;
-                if (i == 0)
+                var point = _outline[i] = (x + c * u - s * v, y + s * u + c * v);
+                if (i > 0)
                 {
-                    startX = px;
-                    startY = py;
+                    var previous = _outline[i - 1];
+                    Edge(previous.X, previous.Y, point.X, point.Y);
                 }
-                else
-                {
-                    Edge(prevX, prevY, px, py);
-                }
-                prevX = px;
-                prevY = py;
             }
-            Edge(prevX, prevY, startX, startY);
+            var last = _outline[_outline.Length - 1];
+            Edge(last.X, last.Y, _outline[0].X, _outline[0].Y);
         }
     }
 

@@ -873,6 +873,7 @@ namespace Server.Multis
             int travelX = dx * ShipFrame.Tile + next.X - _frame.X;
             int travelY = dy * ShipFrame.Tile + next.Y - _frame.Y;
             int rotation = yaw;
+            double? lastOverlap = null;
             bool Clear(double t, out ShipFrame pose, out int stepX, out int stepY)
             {
                 pose = _frame;
@@ -882,7 +883,34 @@ namespace Server.Multis
                 _hull.Place(_boat.HoldDistance, _boat.TillerManDistance,
                     pose.X / (double)ShipFrame.Tile, pose.Y / (double)ShipFrame.Tile, pose.Heading);
                 pose.Rebase(out stepX, out stepY);
-                return ClearAt(_boat.X, _boat.Y) && ClearWrap(stepX, stepY);
+                if (!TryShoreOverlap(_boat.X, _boat.Y, out double overlap) || !ClearWrap(stepX, stepY))
+                {
+                    return false;
+                }
+
+                // Measure the starting pose only for a sweep that touches shore.
+                // Each accepted fraction becomes the limit for the next one,
+                // including the bisection probes after a blocked sample.
+                if (overlap > 0)
+                {
+                    if (!lastOverlap.HasValue)
+                    {
+                        _hull.Place(_boat.HoldDistance, _boat.TillerManDistance,
+                            _frame.X / (double)ShipFrame.Tile, _frame.Y / (double)ShipFrame.Tile, _frame.Heading);
+                        if (!TryShoreOverlap(_boat.X, _boat.Y, out double initial))
+                        {
+                            return false;
+                        }
+                        lastOverlap = initial;
+                    }
+                    // Ignore floating-point noise when sliding along a straight bank.
+                    if (overlap >= lastOverlap.Value - 1e-10)
+                    {
+                        return false;
+                    }
+                }
+                lastOverlap = overlap;
+                return true;
             }
 
             int samples = yaw == 0 ? 2 : 4;
@@ -938,22 +966,29 @@ namespace Server.Multis
                 {
                     tx = tx < r.X ? r.X + r.Width - 1 : tx >= r.X + r.Width ? r.X : tx;
                     ty = ty < r.Y ? r.Y + r.Height - 1 : ty >= r.Y + r.Height ? r.Y : ty;
-                    return ClearAt(tx - dx, ty - dy);
+                    return TryShoreOverlap(tx - dx, ty - dy, out double overlap) && overlap == 0;
                 }
             }
             return true;
         }
 
-        private bool ClearAt(int cx, int cy)
+        // Only missing water is recoverable. Bounds, statics, other multis
+        // and loose objects remain hard stops regardless of the area change.
+        private bool TryShoreOverlap(int cx, int cy, out double overlap)
         {
+            overlap = 0;
             var map = _boat.Map;
             for (int y = -ShipHull.Radius; y <= ShipHull.Radius; y++)
             {
                 for (int x = _hull.Left(y); x <= _hull.Right(y); x++)
                 {
-                    if (!Navigable(cx + x, cy + y))
+                    if (!TryWaterAt(cx + x, cy + y, out bool water))
                     {
                         return false;
+                    }
+                    if (!water)
+                    {
+                        overlap += _hull.OverlapArea(x, y);
                     }
                 }
             }
@@ -989,15 +1024,16 @@ namespace Server.Multis
             return true;
         }
 
-        private bool Navigable(int x, int y)
+        private bool TryWaterAt(int x, int y, out bool water)
         {
             var map = _boat.Map;
+            water = false;
             if ((uint)x >= map.Width || (uint)y >= map.Height)
             {
                 return false;
             }
             var land = map.Tiles.GetLandTile(x, y);
-            bool water = (land.ID >= 168 && land.ID <= 171 || land.ID >= 310 && land.ID <= 311) &&
+            water = (land.ID >= 168 && land.ID <= 171 || land.ID >= 310 && land.ID <= 311) &&
 #if NET10_0_OR_GREATER
                 land.Z == _boat.Z;
 #else
@@ -1027,7 +1063,7 @@ namespace Server.Multis
                     return false;
                 }
             }
-            return water;
+            return true;
         }
 
         // A deck translation is not a teleport. Preserve fine walk offsets.

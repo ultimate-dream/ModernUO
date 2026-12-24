@@ -169,6 +169,84 @@ public class UltimateShipTests
     }
 
     [Fact]
+    public void GroundedBroadsideCanOnlyMoveOffTheShore() => WithSpeaker((boat, speaker, _) =>
+    {
+        var coast = Prefabs.Coastline.Anchor;
+        boat.MoveToWorld(new Point3D(coast.X - 1, coast.Y, -5), boat.Map);
+        boat.UpdateComponents();
+        speaker.MoveToWorld(new Point3D(boat.X, boat.Y, -2), boat.Map);
+
+        // Moving parallel to a straight bank and moving further inland both fail.
+        speaker.DoSpeech("forward", [0x45], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(150);
+        Assert.False(boat.IsMoving);
+        Assert.Equal(0, LastFrame(speaker).OffsetY);
+        speaker.DoSpeech("right", [0x48], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(150);
+        Assert.False(boat.IsMoving);
+        Assert.Equal(0, LastFrame(speaker).OffsetX);
+
+        // The first retreat still touches the same dry tiles.
+        speaker.DoSpeech("left", [0x47], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(150);
+        Assert.True(boat.IsMoving);
+        Assert.True(LastFrame(speaker).OffsetX < 0);
+        TimerWheelScope.RunFor(1300);
+        Assert.True(boat.X < coast.X - 2);
+        speaker.DoSpeech("right", [0x48], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(2400);
+        Assert.False(boat.IsMoving);
+        Assert.Equal(coast.X - 2, boat.X);
+        Assert.InRange(LastFrame(speaker).OffsetX, -2048, 0);
+    });
+
+    [Fact]
+    public void GroundedSternCanLeaveASteppedBankButCannotPushThroughAWall() => WithSpeaker((boat, speaker, _) =>
+    {
+        using var terrain = TestTerrain.Scope();
+        // Eastbound with the tiller at (4647, 1329). The water statics start
+        // at X 4649, 4648 and 4646 across the three rows under the stern.
+        const int x = 4651, y = 1329;
+        TestTerrain.FillLand(new Rectangle2D(x - 8, y - 8, 24, 16), TestTiles.SeaWater, -5);
+        int[] bank = [4649, 4648, 4646];
+        for (var i = 0; i < bank.Length; ++i)
+        {
+            TestTerrain.FillLand(new Rectangle2D(x - 8, y - 1 + i, bank[i] - x + 9, 1), TestTiles.Grass, 0);
+            TestTerrain.AddStatic(bank[i], y - 1 + i, 0x1796, -5);
+        }
+        Assert.True(boat.SetFacing(Direction.East));
+        boat.MoveToWorld(new Point3D(x, y, -5), boat.Map);
+        boat.UpdateComponents();
+        speaker.MoveToWorld(new Point3D(x, y, -2), boat.Map);
+
+        TestTerrain.AddStatic(x + 6, y, TestTiles.Wall, 0);
+        speaker.DoSpeech("forward", [0x45], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(150);
+        Assert.False(boat.IsMoving);
+        Assert.Equal(0, LastFrame(speaker).OffsetX);
+
+        TestTerrain.ClearStatics(x + 6, y);
+        speaker.DoSpeech("forward", [0x45], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(1600);
+        Assert.True(boat.IsMoving);
+        Assert.True(boat.X >= x + 3);
+    });
+
+    [Fact]
+    public void GroundedBowCanTurnBackToSea() => WithSpeaker((boat, speaker, _) =>
+    {
+        var coast = Prefabs.Coastline.Anchor;
+        Assert.True(boat.SetFacing(Direction.East));
+        boat.MoveToWorld(new Point3D(coast.X - 5, coast.Y, -5), boat.Map);
+        boat.UpdateComponents();
+        speaker.MoveToWorld(new Point3D(boat.X, boat.Y, -2), boat.Map);
+        speaker.DoSpeech("turn left", [0x66], MessageType.Regular, 0x3B2);
+        TimerWheelScope.RunFor(2500);
+        Assert.Equal(Direction.North, boat.Facing);
+        Assert.Equal(0, LastFrame(speaker).Heading);
+    });
+
+    [Fact]
     public void CoastStopsTheSweepingBowBeforeTheProxyTurns() => WithSpeaker((boat, speaker, _) =>
     {
         var coast = Prefabs.Coastline.Anchor;
@@ -613,6 +691,20 @@ public class UltimateShipTests
         Assert.True(TimerWheelScope.RunUntil(() => !boat.IsMoving, 4500));
         Assert.Equal(new Point3D(origin.X + 2, origin.Y - 2, origin.Z), boat.Location);
         Assert.Equal(-1, boat.NextNavPoint);
+    });
+
+    [Fact]
+    public void DownFromRestMovesAsternWithoutTurningTheHull() => WithSpeaker((boat, pilot, _) =>
+    {
+        pilot.MoveToWorld(new Point3D(boat.X, boat.TillerMan.Y - 1, pilot.Z), boat.Map);
+        boat.TillerMan.OnDoubleClick(pilot);
+        var heading = LastFrame(pilot).Heading;
+        var stoppedY = boat.Y;
+        IncomingExtendedCommandPackets.ExtendedCommand(
+            pilot.NetState, new SpanReader(ShipSnapshot.Request(Helm.Manual, (uint)boat.TillerMan.Serial, 1).AsSpan(3)));
+        TimerWheelScope.RunFor(600);
+        Assert.True(boat.Y > stoppedY);
+        Assert.Equal(heading, LastFrame(pilot).Heading);
     });
 
     [Fact]
