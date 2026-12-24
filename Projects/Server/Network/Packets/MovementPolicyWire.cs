@@ -13,7 +13,16 @@ namespace Uohd.Movement
         public const int FacingCount = FineDirection.Count;
         private const byte SubTileFlag = 1;
 
-        public static byte Encode(bool enabled) => enabled ? SubTileFlag : (byte)0;
+        private const byte BackpedalFlag = 2;
+        // Only on extended walk requests. Never store this bit in a mobile's direction.
+        public const byte Backpedal = 0x40;
+
+        public static byte Encode(bool enabled) => (byte)(BackpedalFlag | (enabled ? SubTileFlag : 0));
+
+        public static bool AllowsBackpedal(byte flags) => (flags & BackpedalFlag) != 0;
+
+        public static byte TravelFacing(int facing, bool backward) =>
+            (byte)(backward ? facing ^ (FacingCount / 2) : facing);
 
         public static bool AllowsSubTileMovement(byte flags) => (flags & SubTileFlag) != 0;
 

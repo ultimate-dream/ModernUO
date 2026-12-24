@@ -4542,7 +4542,8 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
         // Resolve the 16-way direction and keep the legacy Direction (fine / 2) in step with it.
         var fineDir = landing ? jumpLanding.Facing : GetRequestedFineDirection(d);
-        d = (d & ~Direction.Mask) | (Direction)(fineDir >> 1);
+        bool backward = (d & (Direction)MovementPolicyWire.Backpedal) != 0;
+        d = (d & Direction.Running) | (Direction)(fineDir >> 1);
 
         int newSubX = _subX, newSubY = _subY;
         var stepped = landing || FineFacing == fineDir;
@@ -4560,7 +4561,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             }
             else
             {
-                ComputeFineStep(fineDir, out newSubX, out newSubY, out tileDx, out tileDy);
+                ComputeFineStep(MovementPolicyWire.TravelFacing(fineDir, backward), out newSubX, out newSubY, out tileDx, out tileDy);
             }
 
             // At every fine point the step passes, the body's disc must be clear of footprints and of

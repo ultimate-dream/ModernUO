@@ -7,8 +7,8 @@ namespace Server.Tests.Network;
 public class MovementPacketTests
 {
     [Theory]
-    [InlineData(false, 0)]
-    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    [InlineData(true, 3)]
     public void UohdMovementOfferKeepsFramingAndPolicySeparate(bool enabled, byte flags)
     {
         using var state = PacketTestUtilities.CreateTestNetState();

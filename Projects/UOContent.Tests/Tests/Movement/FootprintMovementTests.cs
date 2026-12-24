@@ -83,6 +83,25 @@ public class FootprintMovementTests : IDisposable
     }
 
     [Fact]
+    public void BackpedalPreservesFacingAndChecksTheWallBehind()
+    {
+        var walker = Walker(1500, 1598);
+        walker.SetFineFacing(0);
+        var backward = (Direction)Uohd.Movement.MovementPolicyWire.Backpedal;
+        Assert.Equal(walker.GetMoveDelay(Direction.North, 0, 6), walker.GetMoveDelay(backward, 0, 6));
+        Assert.True(walker.MoveFine(backward, 0, 6));
+        Assert.Equal(6, walker.SubY);
+        Assert.Equal(Direction.North, walker.Direction);
+        Assert.Equal(0, walker.FineFacing);
+        Assert.True(walker.MoveFine(Direction.North, 0, 6));
+        Assert.Equal(0, walker.SubY);
+        Wall(1500, 1598);
+        Assert.False(walker.MoveFine(backward, 0, 6));
+        Assert.Equal(0, walker.SubY);
+        Assert.Equal(Direction.North, walker.Direction);
+    }
+
+    [Fact]
     public void FootprintsAreLoaded()
     {
         Assert.True(Shapes.HasFootprint(SouthEdgeWall));
