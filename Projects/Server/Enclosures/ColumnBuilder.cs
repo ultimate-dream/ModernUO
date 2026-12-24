@@ -8,54 +8,55 @@ namespace Uohd.Enclosures
         private const int N = EnclosureConstants.Cells;
         public static EnclosureColumn Build(ColumnInput input)
         {
-            bool uniform = !input.Land.HasValue || input.Land.Value.NorthWest == input.Land.Value.NorthEast && input.Land.Value.NorthWest == input.Land.Value.SouthEast && input.Land.Value.NorthWest == input.Land.Value.SouthWest;
-            foreach (var p in input.Pieces)
-            {
-                if (p.SubX != 0 || p.SubY != 0 || p.Shape != null && (p.Shape.Apertures.Length != 0 || p.Shape.Geometry != null&&!UniformSurface(p.Shape))) { uniform = false; break; }
-                if (p.Shape != null && p.Shape.Footprint != null) { foreach (uint row in p.Shape.Footprint) { if (row != 0x3FFFFF) { uniform = false; break; } } }
-            }
+            // Split only at coordinates where a piece can change the column. A rectangular
+            // wall has the same profile across its thickness. Sloping land still needs
+            // every sample. The final rectangle merge sees the same fine-cell grid either way.
+            int xs=1,ys=1;
+            bool slope=input.Land is LandSurface land && (land.NorthWest!=land.NorthEast ||
+                land.NorthWest!=land.SouthEast || land.NorthWest!=land.SouthWest);
             var scratch = new Scratch();
-            if (uniform)
-            {
-                var pieces = scratch.Pieces;
-                if (input.Land.HasValue) { int top=input.Land.Value.NorthWest; pieces.Add(new ColumnInterval(GroundBottom(input,top),top,IntervalKind.Solid,false,true)); }
-                var roofList = new List<RoofSurface>();
-                var slabList = new List<RoofSurface>();
-                foreach (var p in input.Pieces)
-                {
-                    Add(pieces,p,0,0,scratch.Spans);
-                    var surface=new RoofSurface {Z=p.Z,Top=p.Top,Graphic=p.Graphic};
-                    bool roof=p.Roof||p.Shape!=null&&p.Shape.Class==PieceClass.Roof;
-                    if(roof) { roofList.Add(surface); }
-                    if(roof||p.Surface||p.Shape!=null&&p.Shape.Class==PieceClass.Floor) { slabList.Add(surface); }
-                }
-                Profile(scratch);
-                var region = Region(scratch.Intervals.ToArray(), scratch.Air.ToArray()); region.X1=N; region.Y1=N;
-                return new EnclosureColumn { X=input.X,Y=input.Y,Land=input.Land,Regions=new[] { region },Roofs=roofList.ToArray(),Slabs=slabList.ToArray(),Walls=WallsOf(input) };
-            }
-            // Most of a tile's 22 x 22 cells share a few profiles (a wall's thickness, the floor
-            // beside it), so each cell records which distinct profile it has, and only the
-            // rectangles' first cells get a region of their own, as before.
-            var cells = new int[N * N];
             var roofs = new List<RoofSurface>();
             var slabs = new List<RoofSurface>();
             foreach (var p in input.Pieces)
             {
+                var shape=p.Shape;
+                if (shape?.Geometry!=null && shape.Class!=PieceClass.None && shape.Class!=PieceClass.Light &&
+                    !(p.Open && (p.Door || shape.Class==PieceClass.Door)))
+                {
+                    var (across,down)=Changes(p);
+                    xs |= across;
+                    ys |= down;
+                }
+                else if (p.SubX!=0 || p.SubY!=0 || shape?.Apertures.Length>0 ||
+                    shape?.Footprint!=null && Array.Exists(shape.Footprint,row=>row!=0x3FFFFF)) xs=ys=-1;
                 bool roof=p.Roof||p.Shape!=null&&p.Shape.Class==PieceClass.Roof;
                 var surface=new RoofSurface {Z=p.Z,Top=p.Top,Graphic=p.Graphic};
                 if(roof) { roofs.Add(surface); }
                 if(roof||p.Surface||p.Shape!=null&&p.Shape.Class==PieceClass.Floor) { slabs.Add(surface); }
             }
+            var heights=slope ? new Dictionary<(int,int,int),int>() : null;
+            var cells = !slope && xs==1 && ys==1 ? null : new int[N*N];
             for (int y = 0; y < N; y++)
             {
+                if (!slope && (ys & (1<<y))==0) { Array.Copy(cells,(y-1)*N,cells,y*N,N); continue; }
                 for (int x = 0; x < N; x++)
                 {
+                    if (!slope && (xs & (1<<x))==0) { cells[y*N+x]=cells[y*N+x-1]; continue; }
+                    int top=input.Land?.HeightAt(x+0.5,y+0.5) ?? 0;
+                    var key=(xs & ((2<<x)-1),ys & ((2<<y)-1),top);
+                    if (slope && heights.TryGetValue(key,out cells[y*N+x])) continue;
                     var pieces = scratch.Pieces; pieces.Clear();
-                    if (input.Land.HasValue)
-                    { int top=input.Land.Value.HeightAt(x + 0.5, y + 0.5); pieces.Add(new ColumnInterval(GroundBottom(input,top), top, IntervalKind.Solid,false,true)); }
+                    if (input.Land.HasValue) pieces.Add(new ColumnInterval(GroundBottom(input,top),top,IntervalKind.Solid,false,true));
                     foreach (var p in input.Pieces) { Add(pieces, p, x, y, scratch.Spans); }
                     Profile(scratch);
+                    if (cells==null)
+                    {
+                        var full=Region(scratch.Intervals.ToArray(),scratch.Air.ToArray());
+                        full.X1=full.Y1=N;
+                        return Result(new[] { full });
+                    }
                     cells[y * N + x] = scratch.Distinct();
+                    if (slope) heights[key]=cells[y*N+x];
                 }
             }
             // Rectangles preserve every footprint cell while keeping ordinary floors one node.
@@ -82,7 +83,9 @@ namespace Uohd.Enclosures
                     regions.Add(region);
                 }
             }
-            return new EnclosureColumn { X = input.X, Y = input.Y, Land = input.Land, Regions = regions.ToArray(), Roofs = roofs.ToArray(),Slabs=slabs.ToArray(),Walls=WallsOf(input) };
+            return Result(regions.ToArray());
+
+            EnclosureColumn Result(CellRegion[] cellsOfTile) => new EnclosureColumn { X = input.X, Y = input.Y, Land = input.Land, Regions = cellsOfTile, Roofs = roofs.ToArray(),Slabs=slabs.ToArray(),Walls=WallsOf(input) };
         }
 
         // Wall, opening and door pieces standing in this tile (finite offsets ignored): the
@@ -116,13 +119,31 @@ namespace Uohd.Enclosures
             return EnclosureConstants.Below;
         }
 
-        private static bool UniformSurface(StructuralShape shape)
+        // An immutable geometry repeats across the map. Find the grid lines where its
+        // actual vertical spans change once per offset. Translation in Z changes no line.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Uohd.World.ShapeGeometry,
+            Dictionary<(int,int,bool),(int,int)>> Cuts = new System.Runtime.CompilerServices.ConditionalWeakTable<Uohd.World.ShapeGeometry,
+                Dictionary<(int,int,bool),(int,int)>>();
+
+        private static (int,int) Changes(StructuralPiece p)
         {
-            if(!shape.GameplaySurface) { return false; }
-            foreach(var part in shape.Geometry.Parts)
-                if(part.Kind==Uohd.World.ShapeIntervalKind.Solid&&part.Cells==null&&part.Prism==null&&part.Polygon==null
-                    &&part.X0<=0&&part.Y0<=0&&part.X1>=N&&part.Y1>=N) { return true; }
-            return false;
+            var cache=Cuts.GetOrCreateValue(p.Shape.Geometry);
+            var key=(p.SubX,p.SubY,p.Shape.GameplaySurface);
+            lock (cache) if (cache.TryGetValue(key,out var known)) return known;
+            var scratch=new Scratch();
+            var above=new int[N];
+            int xs=1,ys=1;
+            for (int y=0;y<N;y++)
+                for (int x=0;x<N;x++)
+                {
+                    scratch.Intervals.Clear();
+                    Add(scratch.Intervals,p,x,y,scratch.Spans);
+                    int id=scratch.Distinct();
+                    if (x!=0 && id!=above[x-1]) xs |= 1<<x;
+                    if (y!=0 && id!=above[x]) ys |= 1<<y;
+                    above[x]=id;
+                }
+            lock (cache) return cache[key]=(xs,ys);
         }
 
         private static void Add(List<ColumnInterval> list, StructuralPiece p, int x, int y, List<Uohd.World.ShapeColumnSpan> spans)
@@ -258,45 +279,16 @@ namespace Uohd.Enclosures
             public readonly List<AirShape> Air = new List<AirShape>();
             public readonly List<ColumnInterval[]> IntervalsOf = new List<ColumnInterval[]>();
             public readonly List<AirShape[]> AirOf = new List<AirShape[]>();
-            // Profile hash -> the latest distinct profile with it; NextSameHash chains the earlier ones.
-            private readonly Dictionary<ulong, int> _byHash = new Dictionary<ulong, int>();
-            private readonly List<int> _nextSameHash = new List<int>();
 
-            // The index of the profile just computed among the distinct ones, adding it if new.
-            // Equal intervals and air are what the region merge compares. (On sloped land nearly
-            // every cell differs, so this is a hash lookup, not a scan.)
+            // Compare the few distinct profiles of this tile. Equal heights in the same
+            // rectangle have already been folded together, including on sloping land.
             public int Distinct()
             {
-                ulong hash = Hash();
-                int head;
-                bool known = _byHash.TryGetValue(hash, out head);
-                for (int i = known ? head : -1; i >= 0; i = _nextSameHash[i])
-                {
-                    if (SameProfile(IntervalsOf[i], AirOf[i])) { return i; }
-                }
-                IntervalsOf.Add(Intervals.ToArray()); AirOf.Add(Air.ToArray());
-                _nextSameHash.Add(known ? head : -1);
-                _byHash[hash] = IntervalsOf.Count - 1;
-                return IntervalsOf.Count - 1;
-            }
-
-            private ulong Hash()
-            {
-                unchecked
-                {
-                    ulong hash = 14695981039346656037UL;
-                    foreach (var a in Intervals)
-                    {
-                        hash = (hash ^ (uint)a.Bottom) * 1099511628211UL; hash = (hash ^ (uint)a.Top) * 1099511628211UL;
-                        hash = (hash ^ (uint)((int)a.Kind << 2 | (a.Passable ? 2 : 0) | (a.Support ? 1 : 0))) * 1099511628211UL;
-                    }
-                    foreach (var a in Air)
-                    {
-                        hash = (hash ^ (uint)a.Floor) * 1099511628211UL; hash = (hash ^ (uint)a.Cap) * 1099511628211UL;
-                        hash = (hash ^ (a.Supported ? 1UL : 0UL)) * 1099511628211UL;
-                    }
-                    return hash;
-                }
+                for (int i=0;i<IntervalsOf.Count;i++)
+                    if (SameProfile(IntervalsOf[i],AirOf[i])) return i;
+                IntervalsOf.Add(Intervals.ToArray());
+                AirOf.Add(Air.ToArray());
+                return IntervalsOf.Count-1;
             }
 
             private bool SameProfile(ColumnInterval[] intervals, AirShape[] air)
