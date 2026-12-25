@@ -304,6 +304,8 @@ public static class World
             return;
         }
 
+        Server.Physics.PhysicsBodies.SettleAll();
+
         NetState.FlushAll();
 
         WorldState = WorldState.Saving;

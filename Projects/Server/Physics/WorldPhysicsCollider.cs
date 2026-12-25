@@ -379,7 +379,8 @@ namespace Uohd.Physics
             out PhysicsHit hit,
             int? supportZ = null,
             bool waterLanding = false,
-            int? jumpStartZ = null)
+            int? jumpStartZ = null,
+            bool staticOnly = false)
         {
             hit = new PhysicsHit();
             if (height == 0)
@@ -474,7 +475,10 @@ namespace Uohd.Physics
                         continue;
                     }
 
-                    int count = ProjectileStatics(terrain, tx, ty, _statics);
+                    // An active item is present in the dynamic tile list itself.
+                    // Body-to-body contacts are handled in StepWorld.
+                    int count = staticOnly ? terrain.GetStatics(tx, ty, _statics)
+                                           : ProjectileStatics(terrain, tx, ty, _statics);
                     for (int i = 0; i < count; i++)
                     {
                         SphereStatic tile = _statics[i];

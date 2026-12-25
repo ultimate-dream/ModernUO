@@ -109,7 +109,7 @@ public static class IncomingItemPackets
         }
         else
         {
-            from.Drop(loc);
+            from.DropToGround(loc);
         }
     }
 

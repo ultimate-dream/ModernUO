@@ -333,7 +333,7 @@ public sealed partial class Map : IComparable<Map>, ISpanFormattable, ISpanParsa
         {
             var toFix = items[i];
 
-            if (!toFix.Movable)
+            if (!toFix.Movable || Physics.PhysicsBodies.IsMoving(toFix))
             {
                 continue;
             }

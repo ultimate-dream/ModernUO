@@ -5602,6 +5602,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         }
 
         item.Delta(ItemDelta.Update);
+        Physics.PhysicsBodies.Split(oldItem, item);
 
         return item;
     }

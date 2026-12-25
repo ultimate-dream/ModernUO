@@ -1241,6 +1241,8 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
         var oldLocation = GetWorldLocation();
         var oldRealLocation = m_Location;
 
+        Server.Physics.PhysicsBodies.Cancel(this);
+
         _subX = _hasFineDrop ? _fineDropX : Mobile.FineCenter;
         _subY = _hasFineDrop ? _fineDropY : Mobile.FineCenter;
 
@@ -3455,6 +3457,7 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
     {
         SendWorldPacketTo(ns, world);
         SendOPLPacketTo(ns);
+        Server.Physics.PhysicsBodies.SendStateTo(ns, this);
     }
 
     public virtual void SendOPLPacketTo(NetState ns)
@@ -3915,6 +3918,11 @@ public partial class Item : IHued, IComparable<Item>, ISpawnable, IObjectPropert
         if (Deleted || from.Deleted || from.Map == null)
         {
             return false;
+        }
+
+        if (from.IsReleasingInFlight)
+        {
+            return from.ReleaseInFlight(this);
         }
 
         if (!from.InRange(p, 2))

@@ -863,6 +863,11 @@ namespace Server.Mobiles
             {
                 foreach (var m in Map.GetMobilesAt(location))
                 {
+                    if (m == this && IsReleasingInFlight)
+                    {
+                        continue;
+                    }
+
                     if (m.Z >= location.Z && m.Z < location.Z + 16 && (!m.Hidden || m.AccessLevel == AccessLevel.Player))
                     {
                         return false;

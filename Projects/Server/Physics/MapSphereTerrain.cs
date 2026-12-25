@@ -1,3 +1,4 @@
+using System;
 using Uohd.Physics;
 
 namespace Server.Physics;
@@ -8,10 +9,16 @@ namespace Server.Physics;
 public sealed class MapSphereTerrain : IJumpTerrain
 {
     private readonly Map _map;
+    private readonly Func<Item, bool> _isBody;
 
-    public MapSphereTerrain(Map map)
+    /// <param name="isBody">
+    ///     Given for moving items: tells which items are bodies, and so no obstacle here. They come to
+    ///     rest on anything a projectile hits (floors of houses, decks, tables).
+    /// </param>
+    public MapSphereTerrain(Map map, Func<Item, bool> isBody = null)
     {
         _map = map;
+        _isBody = isBody;
         // The first sweep needs the model overhang before it asks for nearby tiles.
         Server.Movement.Movement.EnsureFootprints();
     }
@@ -37,7 +44,8 @@ public sealed class MapSphereTerrain : IJumpTerrain
         return true;
     }
 
-    public int GetStatics(int x, int y, SphereStatic[] buffer) => ReadStatics(x, y, buffer, false);
+    public int GetStatics(int x, int y, SphereStatic[] buffer) =>
+        _isBody == null ? ReadStatics(x, y, buffer, false) : GetProjectileStatics(x, y, buffer);
 
     public bool TryGetJumpLandZ(int x, int y, out int z)
     {
@@ -101,6 +109,10 @@ public sealed class MapSphereTerrain : IJumpTerrain
             if (count == buffer.Length)
             {
                 break;
+            }
+            if (PhysicsBodies.IsMoving(item) || _isBody?.Invoke(item) == true)
+            {
+                continue;
             }
             var data = TileData.ItemTable[item.ItemID & TileData.MaxItemValue];
             buffer[count++] = new SphereStatic { Graphic = item.ItemID, Z = item.Z, Height = data.Height,
