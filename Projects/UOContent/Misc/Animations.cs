@@ -7,7 +7,7 @@ namespace Server.Misc
     {
         public static void AnimateRequest(Mobile from, string actionName)
         {
-            if (from.HandleFlightRequest(actionName))
+            if (DistantFixtures.Handle(from, actionName) || from.HandleFlightRequest(actionName))
             {
                 return;
             }
