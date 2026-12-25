@@ -488,7 +488,7 @@ public static class IncomingAccountPackets
 
             state.SendSupportedFeature();
             // Use a standard extended packet so clients can select framing before entering the world.
-            state.SendUohdMovementOffer(Server.Movement.Movement.SubTileEnabled);
+            state.SendUohdMovementOffer(Server.Movement.Movement.SubTileEnabled, Server.Movement.Movement.FlightEnabled);
             state.SendCharacterList();
         }
         else

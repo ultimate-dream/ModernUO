@@ -7,12 +7,14 @@ namespace Server.Tests.Network;
 public class MovementPacketTests
 {
     [Theory]
-    [InlineData(false, 2)]
-    [InlineData(true, 3)]
-    public void UohdMovementOfferKeepsFramingAndPolicySeparate(bool enabled, byte flags)
+    [InlineData(false, false, 2)]
+    [InlineData(true, false, 3)]
+    [InlineData(false, true, 14)]
+    [InlineData(true, true, 15)]
+    public void UohdMovementOfferKeepsFramingAndPolicySeparate(bool enabled, bool flight, byte flags)
     {
         using var state = PacketTestUtilities.CreateTestNetState();
-        state.SendUohdMovementOffer(enabled);
+        state.SendUohdMovementOffer(enabled, flight);
         AssertThat.Equal(state.SendBuffer.GetReadSpan(), [0xBF, 0, 6, 0, 0x85, 1, 0xBF, 0, 6, 0, 0x86, flags]);
     }
 

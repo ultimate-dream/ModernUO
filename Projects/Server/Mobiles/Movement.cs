@@ -105,10 +105,12 @@ public static class Movement
     public static int WalkMountDelay { get; set; }
     public static int RunMountDelay { get; set; }
     public static int TurnDelay { get; set; }
+    public static bool FlightEnabled { get; private set; }
     public static bool SubTileEnabled { get; private set; }
 
     public static void Configure()
     {
+        FlightEnabled = ServerConfiguration.GetOrUpdateSetting("movement.flightEnabled", false);
         SubTileEnabled = ServerConfiguration.GetOrUpdateSetting("movement.subTileEnabled", false);
         TurnDelay = ServerConfiguration.GetOrUpdateSetting("movement.delay.turn", 0);
         WalkFootDelay = ServerConfiguration.GetOrUpdateSetting("movement.delay.walkFoot", 400);

@@ -1294,6 +1294,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             }
 #endif
 
+            EndFlight();
             m_Map?.OnClientChange(m_NetState, value, this);
             m_Target?.Cancel(this, TargetCancelType.Disconnected);
             m_Spell?.OnConnectionChanged();
@@ -2423,7 +2424,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
         writer.Write(m_Hunger);
 
-        writer.Write(m_Location);
+        writer.Write(_flight != null && _flight.Map == Map && _flight.Expected == m_Location ? _flight.SafeGround : m_Location);
         writer.Write(m_Body);
         writer.Write(m_Name);
         writer.Write(m_GuildTitle);
@@ -4448,7 +4449,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
                     flag = 0;
                 }
 
-                if (m.X == x && m.Y == y && m.Z + 15 > newZ && newZ + 15 > m.Z)
+                if (m != this && m.X == x && m.Y == y && m.Z + 15 > newZ && newZ + 15 > m.Z)
                 {
                     flag += 2;
                 }
@@ -4519,8 +4520,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     {
         var jumpLanding = _landingJump;
         _landingJump = default;
-        bool landing = jumpLanding.Ticks != 0;
-        if (Deleted || _jumpInProgress && !landing)
+        var flightMove = TakeFlightMove();
+        var endpoint = flightMove?.Point ?? jumpLanding.End;
+        bool landing = flightMove.HasValue || jumpLanding.Ticks != 0;
+        if (Deleted || (_jumpInProgress || _flight != null) && !landing)
         {
             return false;
         }
@@ -4535,13 +4538,13 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         var oldLocation = m_Location;
         Point3D newLocation;
 
-        if (!AllowsSubTileMovement)
+        if (!AllowsSubTileMovement && !flightMove.HasValue)
         {
             ResetSubPosition();
         }
 
         // Resolve the 16-way direction and keep the legacy Direction (fine / 2) in step with it.
-        var fineDir = landing ? jumpLanding.Facing : GetRequestedFineDirection(d);
+        var fineDir = flightMove?.Facing ?? (landing ? jumpLanding.Facing : GetRequestedFineDirection(d));
         bool backward = (d & (Direction)MovementPolicyWire.Backpedal) != 0;
         d = (d & Direction.Running) | (Direction)(fineDir >> 1);
 
@@ -4554,10 +4557,10 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
             int tileDx, tileDy;
             if (landing)
             {
-                newSubX = jumpLanding.End.SubX;
-                newSubY = jumpLanding.End.SubY;
-                tileDx = jumpLanding.End.TileX - X;
-                tileDy = jumpLanding.End.TileY - Y;
+                newSubX = endpoint.SubX;
+                newSubY = endpoint.SubY;
+                tileDx = endpoint.TileX - X;
+                tileDy = endpoint.TileY - Y;
             }
             else
             {
@@ -4583,10 +4586,9 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
 
             if (landing)
             {
-                var end = jumpLanding.End;
                 var landingDirection = tileDx == 0 && tileDy == 0
                     ? d : GetDirectionFromDelta(tileDx, tileDy) | (d & Direction.Running);
-                if (!CanMove(landingDirection, oldLocation, out newLocation, new Point3D(end.TileX, end.TileY, end.Z)))
+                if (!CanMove(landingDirection, oldLocation, out newLocation, new Point3D(endpoint.TileX, endpoint.TileY, endpoint.Z)))
                 {
                     return false;
                 }
@@ -4955,6 +4957,7 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
     public virtual void OnDelete()
     {
         CancelJumpTimer();
+        EndFlight(false);
         Spawner?.Remove(this);
         Spawner = null;
     }
@@ -5047,6 +5050,8 @@ public partial class Mobile : IHued, IComparable<Mobile>, ISpawnable, IObjectPro
         {
             return;
         }
+
+        EndFlight();
 
         var box = FindBankNoCreate();
 

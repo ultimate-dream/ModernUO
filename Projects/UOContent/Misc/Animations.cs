@@ -7,6 +7,11 @@ namespace Server.Misc
     {
         public static void AnimateRequest(Mobile from, string actionName)
         {
+            if (from.HandleFlightRequest(actionName))
+            {
+                return;
+            }
+
             if (JumpWire.TryRequest(actionName, out bool moving, out int x, out int y))
             {
                 from.RequestJump(moving, x, y);

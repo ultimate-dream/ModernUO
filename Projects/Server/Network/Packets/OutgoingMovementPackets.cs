@@ -39,7 +39,7 @@ public static class OutgoingMovementPackets
     // uohd: 5 bytes, adding the server's sub-position after the step (see PROTOCOL.md), so the
     // client corrects any drift in its prediction.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SendUohdMovementOffer(this NetState ns, bool subTileEnabled)
+    public static void SendUohdMovementOffer(this NetState ns, bool subTileEnabled, bool flightEnabled = false)
     {
         ns.Send(stackalloc byte[]
         {
@@ -49,7 +49,7 @@ public static class OutgoingMovementPackets
         ns.Send(stackalloc byte[]
         {
             MovementPolicyWire.PacketId, 0, MovementPolicyWire.PacketLength, 0,
-            MovementPolicyWire.PolicyCommand, MovementPolicyWire.Encode(subTileEnabled)
+            MovementPolicyWire.PolicyCommand, Uohd.Physics.FlightWire.Policy(subTileEnabled, flightEnabled)
         });
     }
 

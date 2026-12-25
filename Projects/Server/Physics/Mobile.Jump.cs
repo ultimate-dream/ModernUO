@@ -40,7 +40,7 @@ namespace Server
         {
             var state = NetState;
             long now = Core.TickCount;
-            if (state == null || _jumpInProgress)
+            if (state == null || _jumpInProgress || _flight != null)
             {
                 return;
             }
