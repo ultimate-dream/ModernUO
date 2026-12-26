@@ -1,0 +1,218 @@
+[
+  {
+    "$type": "Spawner",
+    "guid": "69e6e2e9-61a4-4753-a183-37c6a1016fc0",
+    "name": "BritainStreetsTrammel",
+    "location": [1420, 1697, 0],
+    "map": "Trammel",
+    "count": 3,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "599072d4-689b-4540-9998-4b0857a3f7b7",
+    "name": "BritainStreetsTrammel",
+    "location": [1445, 1693, 0],
+    "map": "Trammel",
+    "count": 3,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "0937277f-2d09-4d36-bcdf-47b8f25a9aa7",
+    "name": "BritainStreetsTrammel",
+    "location": [1473, 1700, 0],
+    "map": "Trammel",
+    "count": 3,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "20bf3c72-8ecf-45bc-8f67-8f3f85bd883a",
+    "name": "BritainStreetsTrammel",
+    "location": [1462, 1715, 0],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "e3891a7a-49f6-4878-8faa-71474068ba0d",
+    "name": "BritainStreetsTrammel",
+    "location": [1455, 1654, 10],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "30d5e6f5-f448-430a-9993-bb3dfc208766",
+    "name": "BritainStreetsTrammel",
+    "location": [1420, 1625, 20],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "3a3f73e3-52d3-474c-bafc-cc650a34380b",
+    "name": "BritainStreetsTrammel",
+    "location": [1483, 1623, 20],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "315e4a30-d938-42b0-b87d-6f08134276bd",
+    "name": "BritainStreetsTrammel",
+    "location": [1456, 1604, 20],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "09d51400-1fdf-4168-81de-428248dc44a6",
+    "name": "BritainStreetsTrammel",
+    "location": [1501, 1652, 20],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "87602e59-991a-4d30-b6de-efbc2b735311",
+    "name": "BritainStreetsTrammel",
+    "location": [1590, 1680, 10],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "2d376533-1ab1-4ba2-9197-60746585f334",
+    "name": "BritainStreetsTrammel",
+    "location": [1602, 1600, 20],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "b5822576-71f1-4f93-9164-7a97fb9078a7",
+    "name": "BritainStreetsTrammel",
+    "location": [1659, 1652, 0],
+    "map": "Trammel",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  }
+]

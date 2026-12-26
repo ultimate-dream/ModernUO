@@ -37,6 +37,14 @@ namespace Server.Commands
             Generate("Data/Decoration/Britannia", Map.Trammel, Map.Felucca);
             Generate("Data/Decoration/Trammel", Map.Trammel);
             Generate("Data/Decoration/Felucca", Map.Felucca);
+            foreach (var facet in new[] { Map.Felucca, Map.Trammel })
+            {
+                if (!FacetDecoration.NewMagincia(facet))
+                {
+                    Generate("Data/Decoration/Legacy", facet);
+                }
+            }
+
             Generate("Data/Decoration/Ilshenar", Map.Ilshenar);
             Generate("Data/Decoration/Malas", Map.Malas);
             Generate("Data/Decoration/Tokuno", Map.Tokuno);
@@ -90,6 +98,10 @@ namespace Server.Commands
         private int m_ItemID;
         private string[] m_Params;
         private Type m_Type;
+
+        internal Type ItemType => m_Type;
+        internal int ItemID => m_ItemID;
+        internal IReadOnlyList<DecorationEntry> Entries => m_Entries;
 
         public Item Construct()
         {

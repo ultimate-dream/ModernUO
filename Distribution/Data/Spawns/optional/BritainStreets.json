@@ -1,0 +1,218 @@
+[
+  {
+    "$type": "Spawner",
+    "guid": "2cb6f92d-4e4f-487d-92e7-eebb2a9bc327",
+    "name": "BritainStreets",
+    "location": [1420, 1697, 0],
+    "map": "Felucca",
+    "count": 3,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "5710bff4-acdc-48ca-b473-39ff21b99647",
+    "name": "BritainStreets",
+    "location": [1445, 1693, 0],
+    "map": "Felucca",
+    "count": 3,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "a1ad2a77-8813-4dbb-acf2-4f3bc4a3c3c1",
+    "name": "BritainStreets",
+    "location": [1473, 1700, 0],
+    "map": "Felucca",
+    "count": 3,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "f693690b-6760-4ab7-82b4-c365e802469a",
+    "name": "BritainStreets",
+    "location": [1462, 1715, 0],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "b622df9b-5ea1-47f7-a7d9-b0a5d9265fa1",
+    "name": "BritainStreets",
+    "location": [1455, 1654, 10],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "8af292cb-da26-4224-b341-964e19c6f8a2",
+    "name": "BritainStreets",
+    "location": [1420, 1625, 20],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "510afd30-a8b8-4d5d-aa32-e43ec72c24c0",
+    "name": "BritainStreets",
+    "location": [1483, 1623, 20],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "2bbe4860-f239-4b06-8036-de58686df258",
+    "name": "BritainStreets",
+    "location": [1456, 1604, 20],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "66099ea0-6eae-40db-baeb-e28bfaa3bcc7",
+    "name": "BritainStreets",
+    "location": [1501, 1652, 20],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "0f0bf26c-681a-47d3-a0de-740fe9a974f1",
+    "name": "BritainStreets",
+    "location": [1590, 1680, 10],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "be02e36d-1445-4b06-b96f-61b332cfc896",
+    "name": "BritainStreets",
+    "location": [1602, 1600, 20],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 1,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  },
+  {
+    "$type": "Spawner",
+    "guid": "6a89e2da-9f16-4811-9129-40cb3464d9ee",
+    "name": "BritainStreets",
+    "location": [1659, 1652, 0],
+    "map": "Felucca",
+    "count": 2,
+    "minDelay": "00:03:00",
+    "maxDelay": "00:05:00",
+    "team": 0,
+    "homeRange": 2,
+    "walkingRange": 8,
+    "entries": [
+      { "name": "Actor", "maxCount": 1, "probability": 100 },
+      { "name": "Artist", "maxCount": 1, "probability": 100 },
+      { "name": "Sculptor", "maxCount": 1, "probability": 100 }
+    ]
+  }
+]

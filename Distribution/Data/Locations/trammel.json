@@ -208,8 +208,8 @@
         {
           "name": "Britain",
           "locations": [
-            { "name": "Blackthorn Castle", "location": [1533, 1415, 56] },
-            { "name": "Blackthorn Entrance", "location": [1523, 1456, 15] },
+            { "name": "Blackthorn Castle", "location": [1533, 1415, 20] },
+            { "name": "Blackthorn Entrance", "location": [1523, 1456, 0] },
             { "name": "British Castle", "location": [1323, 1624, 55] },
             { "name": "British Entrance", "location": [1401, 1625, 28] },
             { "name": "Cemetery", "location": [1384, 1497, 10] },
@@ -253,7 +253,7 @@
           "locations": [
             { "name": "Bank", "location": [3730, 2161, 20] },
             { "name": "Docks", "location": [3675, 2259, 20] },
-            { "name": "Park", "location": [3719, 2063, 25] },
+            { "name": "Park", "location": [3719, 2063, 12] },
             { "name": "Parliament", "location": [3792, 2248, 20] }
           ]
         },
@@ -375,7 +375,7 @@
           "locations": [
             { "name": "The Just Inn", "location": [5769, 3176, 0] },
             { "name": "Center", "location": [5730, 3208, -4] },
-            { "name": "Docks", "location": [5825, 3256, 2] }
+            { "name": "Docks", "location": [5825, 3256, -2] }
           ]
         }
       ]
