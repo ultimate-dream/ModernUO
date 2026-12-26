@@ -694,6 +694,79 @@ public class UltimateShipTests
     });
 
     [Fact]
+    public void CommandButtonsCanPreselectAndChangeSailWithoutStartingOrStopping() => WithSpeaker((boat, captain, _) =>
+    {
+        void Order(Helm op, int value = 0) => IncomingExtendedCommandPackets.ExtendedCommand(captain.NetState,
+            new SpanReader(ShipSnapshot.Request(op, op == Helm.Instruments ? 0 : (uint)boat.TillerMan.Serial, value).AsSpan(3)));
+
+        Order(Helm.Open);
+        Assert.False(LastFrame(captain).HasSailTelemetry);
+        Order(Helm.Instruments);
+        Order(Helm.Lower);
+        Assert.True(LastFrame(captain).HasSailTelemetry);
+        Assert.Equal(SailSetting.Cruise, LastFrame(captain).Sail);
+        Order(Helm.SetSail, (int)SailSetting.Slow);
+        Assert.Equal(SailSetting.Slow, LastFrame(captain).Sail);
+        Assert.True(boat.Anchored);
+        Order(Helm.Raise);
+        Assert.False(boat.IsMoving);
+        Order(Helm.Forward);
+        TimerWheelScope.RunFor(550);
+        Assert.Equal(10, LastFrame(captain).Speed);
+        Order(Helm.SetSail, (int)SailSetting.Full);
+        Assert.Equal(10, LastFrame(captain).Speed);
+        TimerWheelScope.RunFor(110);
+        Assert.InRange(LastFrame(captain).Speed, 11, 34);
+        TimerWheelScope.RunFor(700);
+        Assert.Equal(35, LastFrame(captain).Speed);
+        Assert.Equal(ShipMotion.Ahead, LastFrame(captain).Motion);
+        Order(Helm.SetSail, 3);
+        Order(Helm.Open);
+        Assert.Equal(SailSetting.Full, LastFrame(captain).Sail);
+        Order(Helm.SetSail, (int)SailSetting.Cruise);
+        TimerWheelScope.RunFor(550);
+        Assert.Equal(20, LastFrame(captain).Speed);
+        Order(Helm.Stop);
+        Assert.Equal(0, LastFrame(captain).Speed);
+        Assert.Equal(ShipMotion.Stopped, LastFrame(captain).Motion);
+        Assert.Equal(0u, LastFrame(captain).Pilot);
+        Order(Helm.Port);
+        TimerWheelScope.RunFor(550);
+        Assert.Equal(ShipMotion.Port, LastFrame(captain).Motion);
+        Order(Helm.Stop);
+        Order(Helm.Backward);
+        TimerWheelScope.RunFor(550);
+        Assert.Equal(ShipMotion.Astern, LastFrame(captain).Motion);
+    });
+
+    [Theory]
+    [InlineData(Helm.Manual, 7)]
+    [InlineData(Helm.Aim, 0)]
+    public void PilotSailKeepsItsSpeedPastTheInputTimeoutAndBrakesToRest(Helm drive, int value) =>
+        WithSpeaker((boat, pilot, _) =>
+        {
+            void Order(Helm op, int arg = 0) => IncomingExtendedCommandPackets.ExtendedCommand(pilot.NetState,
+                new SpanReader(ShipSnapshot.Request(op, op == Helm.Instruments ? 0 : (uint)boat.TillerMan.Serial, arg).AsSpan(3)));
+
+            Order(Helm.Instruments);
+            Sit(boat, pilot);
+            Order(Helm.SetSail, (int)SailSetting.Full);
+            Order(drive, value);
+            TimerWheelScope.RunFor(150);
+            Assert.InRange(LastFrame(pilot).Speed, 1, 34);
+            TimerWheelScope.RunFor(1000);
+            Assert.Equal(35, LastFrame(pilot).Speed);
+            Assert.Equal(ShipMotion.Ahead, LastFrame(pilot).Motion);
+            Order(Helm.Manual, 1);
+            TimerWheelScope.RunFor(200);
+            Assert.InRange(LastFrame(pilot).Speed, 1, 34);
+            TimerWheelScope.RunFor(500);
+            Assert.Equal(0, LastFrame(pilot).Speed);
+            Assert.False(boat.IsMoving);
+            Assert.Equal(SailSetting.Full, LastFrame(pilot).Sail);
+        });
+
+    [Fact]
     public void DownFromRestMovesAsternWithoutTurningTheHull() => WithSpeaker((boat, pilot, _) =>
     {
         pilot.MoveToWorld(new Point3D(boat.X, boat.TillerMan.Y - 1, pilot.Z), boat.Map);

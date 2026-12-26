@@ -53,6 +53,7 @@ namespace Server.Multis
     {
         private static readonly Dictionary<BaseBoat, ShipController> Ships = new Dictionary<BaseBoat, ShipController>();
         private static readonly HashSet<Mobile> Clients = new HashSet<Mobile>();
+        private static readonly HashSet<Mobile> InstrumentClients = new HashSet<Mobile>();
         private static readonly HashSet<Mobile> Seated = new HashSet<Mobile>();
         public static bool Enabled { get; private set; }
         public static bool UnderWay(BaseBoat boat) => Ships.TryGetValue(boat, out var ship) && ship.Moving;
@@ -121,13 +122,19 @@ namespace Server.Multis
         internal static bool CheckedTerrain(BaseBoat boat) =>
             Ships.TryGetValue(boat, out var ship) && ship._checkedTerrain;
         private double _forward, _side;
+        private SailSetting _sail = SailSetting.Cruise;
+        private double _throttle;
+        private byte _speed;
+        private ShipMotion _motion;
+        private double TargetThrottle => ManualHelm.Throttle(_sail, _boat.NorthID);
         private int _nudge, _turn, _aim = -1, _stepsLeft;
         private bool _course;
         private bool _manual, _braking;
+        private ManualHelm _helm;
         private int _brakeKey;
         private long _lastInput;
         private int _idle;
-        private bool Moving => _course || _forward != 0 || _side != 0 || _turn != 0 || _nudge != 0;
+        private bool Moving => _course || _forward != 0 || _side != 0 || _turn != 0 || _nudge != 0 || _helm.Turning;
 
         private ShipController(TillerMan tiller)
         {
@@ -208,6 +215,7 @@ namespace Server.Multis
         private static void Disconnect(Mobile from)
         {
             Clients.Remove(from);
+            InstrumentClients.Remove(from);
             foreach (var ship in Ships.Values)
             {
                 if (ship._captain == from)
@@ -442,13 +450,14 @@ namespace Server.Multis
 
         private void Turn(int angle)
         {
+            _helm = default;
             _manual = _course = false;
             _nudge = 0;
             _aim = -1;
             _turn = angle;
         }
 
-        private void Sail(Direction direction, bool slow = false, bool single = false)
+        private void Sail(Direction direction, bool? slow = null, bool single = false)
         {
             // Preserve a finite turn already in progress, but never latch a
             // mouse target or the last held rudder key as a spoken order.
@@ -458,11 +467,17 @@ namespace Server.Multis
             }
             _braking = false;
             _brakeKey = 0;
-            double speed = slow ? .5 : 1;
+            // Explicit speech speeds retain their stock first step. Panel
+            // orders leave the selected sail alone and build up thrust.
+            if (slow.HasValue)
+            {
+                _sail = slow.Value ? SailSetting.Slow : SailSetting.Cruise;
+                _throttle = TargetThrottle;
+            }
             int x = 0, y = 0;
             Movement.Movement.Offset(direction, ref x, ref y);
-            _forward = -y * speed;
-            _side = x * speed;
+            _forward = -y;
+            _side = x;
             _stepsLeft = single ? ShipFrame.StepsPerTile : 0;
         }
 
@@ -501,7 +516,7 @@ namespace Server.Multis
             _aim = ShipFrame.Wrap((int)Math.Round(Math.Atan2(dx, -dy) * 1800 / Math.PI));
             if (Math.Abs(ShipFrame.Delta(_frame.Heading, _aim)) <= ShipFrame.TurnStep)
             {
-                _forward = Math.Min(1, distance * ShipFrame.StepsPerTile);
+                _forward = Math.Min(1, distance * ShipFrame.StepsPerTile / _throttle);
             }
             return true;
         }
@@ -612,7 +627,13 @@ namespace Server.Multis
             if (op == Helm.Hello)
             {
                 Clients.Add(m);
+                InstrumentClients.Remove(m);
                 Policy(m);
+                return;
+            }
+            if (op == Helm.Instruments)
+            {
+                if (Clients.Contains(m)) InstrumentClients.Add(m);
                 return;
             }
             if (!Clients.Contains(m) || !(World.FindItem(serial) is TillerMan tiller))
@@ -662,6 +683,17 @@ namespace Server.Multis
                 m.SendMessage("The helm is unavailable.");
                 return;
             }
+            if (op == Helm.SetSail)
+            {
+                // A setting is not a movement order. Permit preselection at
+                // anchor and leave any held rudder, aim and braking intact.
+                if (InstrumentClients.Contains(m) && ship._sail != (SailSetting)value)
+                {
+                    ship._sail = (SailSetting)value;
+                    ship.Broadcast();
+                }
+                return;
+            }
             if (op == Helm.Manual || op == Helm.Aim)
             {
                 if (ship._pilot == m)
@@ -687,9 +719,12 @@ namespace Server.Multis
 
         private void Halt()
         {
+            _helm = default;
             _braking = false;
             _brakeKey = 0;
             _forward = _side = _turn = _nudge = 0;
+            _throttle = _speed = 0;
+            _motion = ShipMotion.Stopped;
             _stepsLeft = 0;
             _aim = -1;
             _manual = _course = false;
@@ -746,6 +781,7 @@ namespace Server.Multis
                 return;
             }
             // A centred stick releases the rudder, not the throttle.
+            if (!_manual) _helm = new ManualHelm(_frame.Heading, _forward * _throttle, _side * _throttle);
             int previousRudder = _manual ? _turn : 0;
             _course = false;
             _stepsLeft = 0;
@@ -755,6 +791,7 @@ namespace Server.Multis
             _lastInput = Core.TickCount;
             if (op == Helm.Aim)
             {
+                _nudge = 0;
                 _aim = value;
                 _side = 0;
                 _braking = false;
@@ -787,6 +824,12 @@ namespace Server.Multis
 
         private bool Step()
         {
+            // One-tile speech orders always cover exactly five stock steps.
+            // Manual steering already smooths acceleration from a standstill.
+            if (_stepsLeft > 0) _throttle = 1;
+            else if (_manual && _throttle == 0) _throttle = TargetThrottle;
+            else if (!_braking) _throttle += Math.Max(-.25, Math.Min(.25, TargetThrottle - _throttle));
+
             if (_course)
             {
                 _forward = 0;
@@ -801,7 +844,15 @@ namespace Server.Multis
             if (_nudge != 0) turn = _nudge;
             int yaw = Math.Sign(turn) * Math.Min(Math.Abs(turn), ShipFrame.TurnStep);
             var next = _frame;
-            next.Advance(_forward, _side, yaw, out int dx, out int dy);
+            int dx, dy;
+            if (_manual)
+            {
+                yaw = _helm.Advance(ref next, _forward * _throttle, _side * _throttle, turn, _aim >= 0, out dx, out dy);
+            }
+            else
+            {
+                next.Advance(_forward * _throttle, _side * _throttle, yaw, out dx, out dy);
+            }
             bool clear = true;
             if (_hull != null)
             {
@@ -847,6 +898,7 @@ namespace Server.Multis
                     return false;
                 }
             }
+            _speed = ManualHelm.GroundSpeed(_frame, next, dx, dy, out _motion);
             _frame = next;
             if (_nudge != 0)
             {
@@ -859,6 +911,8 @@ namespace Server.Multis
             if (_stepsLeft > 0 && --_stepsLeft == 0)
             {
                 _forward = _side = 0;
+                _throttle = _speed = 0;
+                _motion = ShipMotion.Stopped;
             }
             return true;
         }
@@ -1150,6 +1204,8 @@ namespace Server.Multis
             }
             else if (_manual && Core.TickCount - _lastInput > 600)
             {
+                _helm = default;
+                _nudge = 0;
                 _turn = _brakeKey = 0;
                 _aim = -1;
                 _manual = false;
@@ -1160,6 +1216,9 @@ namespace Server.Multis
                 if (Math.Abs(_forward) < 0.000001)
                 {
                     _forward = 0;
+                    _throttle = _speed = 0;
+                    _motion = ShipMotion.Stopped;
+                    _helm = default;
                     _braking = false;
                 }
             }
@@ -1207,6 +1266,9 @@ namespace Server.Multis
             {
                 Flags = flags | ShipFlags.Active | (_boat.Anchored ? ShipFlags.Anchored : 0) |
                     (Moving ? ShipFlags.Moving : 0),
+                HasSailTelemetry = InstrumentClients.Contains(viewer),
+                Sail = _sail, Speed = Moving ? _speed : (byte)0,
+                Motion = Moving ? _motion : ShipMotion.Stopped,
                 Boat = (uint)_boat.Serial.Value, Tiller = (uint)_tiller.Serial.Value,
                 Pilot = _pilot != null && viewer.CanSee(_pilot) ? (uint)_pilot.Serial.Value : 0,
                 X = (ushort)_boat.X, Y = (ushort)_boat.Y, Facing = (byte)((int)_boat.Facing / 2),

@@ -7,13 +7,16 @@ namespace Uohd.Ships
     public enum Helm : byte
     {
         Hello, Open, Sit, Stand, Raise, Lower, Stop, Forward, Backward, Port, Starboard,
-        Left, Right, Manual, Aim, Rename, ReadName, SetName
+        Left, Right, Manual, Aim, Rename, ReadName, SetName, SetSail, Instruments
     }
+
+    public enum SailSetting : byte { Slow, Cruise, Full }
+    public enum ShipMotion : byte { Stopped, Turning, Ahead, Astern, Port, Starboard }
 
     [Flags]
     public enum ShipFlags : byte
     {
-        Active = 1, Anchored = 2, Moving = 4, Open = 8, Enabled = 16, Name = 32
+        Active = 1, Anchored = 2, Moving = 4, Open = 8, Enabled = 16, Name = 32, Instruments = 64
     }
 
     // Map coordinates increase east and south. Heading is clockwise in tenths
@@ -28,6 +31,11 @@ namespace Uohd.Ships
         public const int GripSide = 5, GripAft = -6;
         public const double GripHeight = 10.75;
         public int X, Y, Heading;
+
+        // Full sail in tenths of a tile/s, indexed by the north-facing multi.
+        // Dragon prows retain their hull class. Other ships use the large rate.
+        public static int FullSpeed(int northID) =>
+            northID == 0 || northID == 4 ? 35 : northID == 8 || northID == 12 ? 32 : 30;
 
         public static int Wrap(int angle) => (angle % 3600 + 3600) % 3600;
         public static int Delta(int from, int to) => Wrap(to - from + 1800) - 1800;
@@ -276,7 +284,8 @@ namespace Uohd.Ships
         public const byte Command = 0x87, Version = 1;
         // Standard gump type, independent of the shard's class-name hash.
         public const int StandardHelmGump = 0x554F484D; // UOHM
-        public const int RequestSize = 13, Header = 27, MaxMembers = 2048;
+        private const int BasicHeader = 27;
+        public const int RequestSize = 13, Header = BasicHeader + 3, MaxMembers = 2048;
         public const int MaxName = 40;
         public string ShipName;
         public uint Boat, Tiller, Pilot;
@@ -284,6 +293,14 @@ namespace Uohd.Ships
         public ushort X, Y, Heading;
         public short OffsetX, OffsetY;
         public byte Facing;
+        public SailSetting Sail = SailSetting.Cruise;
+        public ShipMotion Motion;
+        public byte Speed; // Actual speed over ground, tenths of a tile per second.
+        public bool HasSailTelemetry
+        {
+            get => (Flags & ShipFlags.Instruments) != 0;
+            set => Flags = value ? Flags | ShipFlags.Instruments : Flags & ~ShipFlags.Instruments;
+        }
         public readonly List<uint> Members = new List<uint>();
 
         private static void Put(byte[] b, int i, int n)
@@ -332,10 +349,11 @@ namespace Uohd.Ships
         }
 
         public static bool Valid(Helm op, int value) =>
+            op == Helm.SetSail ? value >= 0 && value <= (int)SailSetting.Full :
             op == Helm.SetName ? value >= 0 && value <= MaxName :
             op == Helm.Aim ? value >= 0 && value < 3600 :
             op == Helm.Manual ? value >= 0 && value < 9 :
-            (op < Helm.Manual || op == Helm.Rename || op == Helm.ReadName) && value == 0;
+            (op < Helm.Manual || op == Helm.Rename || op == Helm.ReadName || op == Helm.Instruments) && value == 0;
 
         public byte[] Encode()
         {
@@ -344,7 +362,8 @@ namespace Uohd.Ships
             {
                 throw new InvalidOperationException();
             }
-            var b = Packet(5 + Header + Members.Count * 4, (byte)Flags, Boat);
+            int header = HasSailTelemetry ? Header : BasicHeader;
+            var b = Packet(5 + header + Members.Count * 4, (byte)Flags, Boat);
             Serial(b, 11, Tiller);
             Serial(b, 15, Pilot);
             Put(b, 19, X);
@@ -354,7 +373,13 @@ namespace Uohd.Ships
             Put(b, 27, OffsetY);
             b[29] = Facing;
             Put(b, 30, Members.Count);
-            int i = 32;
+            if (HasSailTelemetry)
+            {
+                b[32] = (byte)Sail;
+                b[33] = Speed;
+                b[34] = (byte)Motion;
+            }
+            int i = 5 + header;
             foreach (var member in Members)
             {
                 Serial(b, i, member);
@@ -375,12 +400,15 @@ namespace Uohd.Ships
                     ShipName = System.Text.Encoding.BigEndianUnicode.GetString(payload, 8, 2 * length)
                 };
             }
-            if (payload.Length < Header || payload[0] != Version)
+            if (payload.Length < BasicHeader || payload[0] != Version)
             {
                 return null;
             }
             int count = Get(payload, 25);
-            if (count > MaxMembers || payload.Length != Header + 4 * count ||
+            bool instruments = ((ShipFlags)payload[1] & ShipFlags.Instruments) != 0;
+            int header = instruments ? Header : BasicHeader;
+            if (count > MaxMembers || payload.Length != header + 4 * count ||
+                instruments && (!Valid(Helm.SetSail, payload[27]) || payload[29] > (byte)ShipMotion.Starboard) ||
                 payload[24] > 3 || Get(payload, 18) >= 3600)
             {
                 return null;
@@ -392,7 +420,13 @@ namespace Uohd.Ships
                 Heading = (ushort)Get(payload, 18), OffsetX = (short)Get(payload, 20),
                 OffsetY = (short)Get(payload, 22), Facing = payload[24]
             };
-            for (int i = 27; i < payload.Length; i += 4)
+            if (instruments)
+            {
+                state.Sail = (SailSetting)payload[27];
+                state.Speed = payload[28];
+                state.Motion = (ShipMotion)payload[29];
+            }
+            for (int i = header; i < payload.Length; i += 4)
             {
                 state.Members.Add(Id(payload, i));
             }
