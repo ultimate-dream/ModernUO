@@ -588,7 +588,7 @@ namespace Uohd.Physics
 
                             if (geometry.RoofPitch >= 0)
                             {
-                                AddRoofPiece(ref _roofPieces, ref roofs, new RoofPlacement { Geometry = geometry, X = tx, Y = ty, Z = tile.Z });
+                                AddRoofPiece(ref _roofPieces, ref roofs, new RoofPlacement { Wall = structure, Graphic = tile.Graphic, Geometry = geometry, X = tx, Y = ty, Z = tile.Z });
                             }
 
                             continue;
@@ -737,7 +737,7 @@ namespace Uohd.Physics
                 }
             }
 
-            if (roofs != 0 && walls != 0)
+            if (roofs != 0)
             {
                 if (_gableFill == null)
                 {
@@ -748,9 +748,9 @@ namespace Uohd.Physics
                 _fillTerrain = terrain;
                 try
                 {
-                    for (int wi = 0; wi < walls; wi++)
+                    for (int wi = 0; wi < walls + roofs; wi++)
                     {
-                        RoofPlacement wall = _roofWalls[wi];
+                        RoofPlacement wall = wi < walls ? _roofWalls[wi] : _roofPieces[wi - walls];
                         if (!GableFill.Fillable(wall.Wall))
                         {
                             continue;

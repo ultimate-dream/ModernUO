@@ -50,6 +50,7 @@ namespace Uohd.World
         private readonly Dictionary<int, Band> _bands = new Dictionary<int, Band>();
         private readonly Dictionary<Key, GableFillResult> _cache = new Dictionary<Key, GableFillResult>();
         private readonly List<FillPiece> _read = new List<FillPiece>();
+        private readonly List<FillPiece> _walls = new List<FillPiece>();
         private readonly List<FillPiece> _roofs = new List<FillPiece>();
         private int[] _scratch = new int[64];
 
@@ -67,6 +68,7 @@ namespace Uohd.World
         {
             var structure = Shapes.GetStructure(wall.Graphic);
             if (!Fillable(structure)) { return null; }
+            if (structure.Class == "roof") { return RoofEnd(wall, read); }
             var band = BandOf(wall.Graphic, structure);
             if (!band.Valid) { return null; }
             int crown = wall.Z + structure.Top;
@@ -101,29 +103,113 @@ namespace Uohd.World
                 }
             if (_roofs.Count == 0) { return null; }
             _roofs.Sort(RoofOrder.Instance);
+            return Cached(wall, band, structure.Top);
+        }
+
+        /// <summary>
+        /// The open end of a roof over a lower one (a wing whose ridge runs in over the main roof, a
+        /// T): nothing stands there on the map, since no wall is seen from the classic view. The end
+        /// is closed from the lower roof's surface up to this one's underside. Across its run the
+        /// roof ends where the next tile has no roof reaching it, only a lower one; where a wall
+        /// stands or closes up there, it is that wall's gable.
+        /// </summary>
+        private GableFillResult RoofEnd(FillPiece roof, Action<int, int, List<FillPiece>> read)
+        {
+            var geometry = RoofGeometry(roof.Graphic);
+            if (geometry == null) { return null; }
+            bool alongX = false, alongY = false;
+            foreach (var part in geometry.Parts)
+                if (part.Prism != null) { alongX |= part.Prism.Lower[0] != 0; alongY |= part.Prism.Lower[1] != 0; }
+            if (alongX == alongY) { return null; } // level, or a hip or valley: no end
+            // A lower roof that carries on beneath this one covers its own storey: between them is
+            // the open air over that roof, not the inside of a building.
+            _read.Clear(); read(roof.X, roof.Y, _read);
+            foreach (var p in _read)
+                if (p.Graphic != FillPiece.Land && p.Z < roof.Z && p.Z >= roof.Z - Reach && RoofGeometry(p.Graphic) != null) { return null; }
+            for (int side = -1; side <= 1; side += 2)
+            {
+                int dx = alongY ? side : 0, dy = alongY ? 0 : side;
+                _read.Clear(); read(roof.X + dx, roof.Y + dy, _read);
+                int gap = 0, lower = int.MaxValue;
+                for (int run = 0; run <= Shapes.Cells; run += Shapes.Cells / 2)
+                {
+                    int x = alongY ? 11 + 11 * dx : run, y = alongY ? run : 11 + 11 * dy, next = int.MinValue;
+                    foreach (var p in _read)
+                    {
+                        var other = p.Graphic == FillPiece.Land ? null : RoofGeometry(p.Graphic);
+                        if (other != null) { next = Math.Max(next, At(other, x - 22 * dx, y - 22 * dy, p.Z, true)); }
+                    }
+                    int under = At(geometry, x, y, roof.Z, false);
+                    if (next == int.MinValue || under == int.MaxValue) { continue; }
+                    gap = Math.Max(gap, under - next); lower = Math.Min(lower, next);
+                }
+                if (gap <= 0 || gap > Reach * U || Walled(roof, dx, dy, lower, read)) { continue; }
+                _roofs.Clear(); _roofs.Add(roof);
+                int edge = side < 0 ? 0 : Shapes.Cells - EndThickness;
+                return Cached(roof, new Band { Valid = true, AlongY = alongY, T0 = edge, T1 = edge + EndThickness, R0 = 0, R1 = Shapes.Cells },
+                    (int)ShapeGeometry.FloorDiv(lower, U) - roof.Z);
+            }
+            return null;
+        }
+
+        // How thick a wall-less end is closed, in fine units: as a gable course.
+        private const int EndThickness = 2;
+
+        // A roof's underside (or top) at a point of its tile (in fine units), fixed-point.
+        private static int At(ShapeGeometry roof, int x, int y, int z, bool top)
+        {
+            int best = top ? int.MinValue : int.MaxValue;
+            foreach (var part in roof.Parts)
+            {
+                var prism = part.Prism;
+                if (prism == null || !prism.ContainsXY(x * U, y * U)) { continue; }
+                best = top ? Math.Max(best, z * U + prism.TopAt(x * U, y * U)) : Math.Min(best, z * U + prism.BottomAt(x * U, y * U));
+            }
+            return best;
+        }
+
+        // Whether a wall stands above the lower roof at the end (the tile itself and the ones on
+        // either side of it), or one below closes up to the roof.
+        private bool Walled(FillPiece roof, int dx, int dy, int lower, Action<int, int, List<FillPiece>> read)
+        {
+            for (int step = -1; step <= 1; step++)
+            {
+                _walls.Clear(); read(roof.X + step * dx, roof.Y + step * dy, _walls);
+                foreach (var p in _walls)
+                {
+                    var s = p.Graphic == FillPiece.Land || p.Z > roof.Z + 3 ? null : Shapes.GetStructure(p.Graphic);
+                    if (s != null && WallLike(s) && ((p.Z + s.Top) * U > lower || Fillable(s) && Get(p, read) != null)) { return true; }
+                }
+            }
+            return false;
+        }
+
+        private GableFillResult Cached(FillPiece wall, Band band, int crown)
+        {
             // Look the inputs up without allocating (physics queries this every step).
-            int length = 1 + _roofs.Count * 4;
+            int length = 3 + _roofs.Count * 4;
             if (_scratch.Length < length) { _scratch = new int[Math.Max(length, _scratch.Length * 2)]; }
-            _scratch[0] = wall.Graphic;
+            _scratch[0] = wall.Graphic; _scratch[1] = band.T0; _scratch[2] = crown;
             for (int i = 0; i < _roofs.Count; i++)
             {
-                _scratch[1 + i * 4] = _roofs[i].Graphic; _scratch[2 + i * 4] = _roofs[i].X - wall.X;
-                _scratch[3 + i * 4] = _roofs[i].Y - wall.Y; _scratch[4 + i * 4] = _roofs[i].Z - wall.Z;
+                _scratch[3 + i * 4] = _roofs[i].Graphic; _scratch[4 + i * 4] = _roofs[i].X - wall.X;
+                _scratch[5 + i * 4] = _roofs[i].Y - wall.Y; _scratch[6 + i * 4] = _roofs[i].Z - wall.Z;
             }
             var key = new Key(_scratch, length);
             GableFillResult result;
             if (_cache.TryGetValue(key, out result)) { return result; }
-            result = Build(wall, structure, band, crown, _roofs.ToArray());
+            result = Build(wall, band, crown, _roofs.ToArray());
             if (_cache.Count >= 4096) { _cache.Clear(); }
             _cache.Add(key.Copy(), result);
             return result;
         }
 
-        /// <summary>Walls, windows and short courses; doors, see-through screens and posts are never filled.</summary>
+        /// <summary>Walls, windows and short courses, and roofs (for their ends); doors, see-through
+        /// screens and posts are never filled.</summary>
         public static bool Fillable(Shapes.Structure structure)
         {
             return structure != null && structure.Top > 0
-                && (structure.Class == "wall" || structure.Class == "opening" || structure.Class == "lowWall");
+                && (structure.Class == "wall" || structure.Class == "opening" || structure.Class == "lowWall" || structure.Class == "roof");
         }
 
         private static bool WallLike(Shapes.Structure s)
@@ -233,11 +319,11 @@ namespace Uohd.World
         // extended across the wall (the plane continues a roof that stops at the wall face). Where
         // two roofs cover the same run, each keeps only where its plane is the lower one, so the
         // fill never rises through a roof skin. The fill starts Overlap below the crown.
-        private static GableFillResult Build(FillPiece wall, Shapes.Structure structure, Band band, int crown, FillPiece[] roofs)
+        private static GableFillResult Build(FillPiece wall, Band band, int crown, FillPiece[] roofs)
         {
             long t0 = (long)band.T0 * U, t1 = (long)band.T1 * U;
             long contact = Math.Max(2, band.T1 - band.T0) * (long)U;
-            long crownF = (long)structure.Top * U;
+            long crownF = (long)crown * U;
             var prisms = new List<Prism>();
             for (int r = 0; r < roofs.Length; r++)
             {
@@ -313,7 +399,7 @@ namespace Uohd.World
             for (int r = 0; r < roofs.Length; r++) { relative[r] = new FillPiece(roofs[r].Graphic, roofs[r].X - wall.X, roofs[r].Y - wall.Y, roofs[r].Z - wall.Z); }
             var geometryResult = new ShapeGeometry("gable-fill", "inferred", null, "none",
                 new[] { new ShapeMaterial("gable-fill", true, false, new ShapeTransmission(0, 0, 0)) }, parts.ToArray());
-            return new GableFillResult(geometryResult, relative, partRoof.ToArray(), band.AlongY, band.T0, band.T1, structure.Top);
+            return new GableFillResult(geometryResult, relative, partRoof.ToArray(), band.AlongY, band.T0, band.T1, crown);
         }
 
         private static P Point(bool alongY, long across, long run) { return alongY ? new P(across, run) : new P(run, across); }
@@ -420,7 +506,7 @@ namespace Uohd.World
             { return a.Y != b.Y ? a.Y.CompareTo(b.Y) : a.X != b.X ? a.X.CompareTo(b.X) : a.Z != b.Z ? a.Z.CompareTo(b.Z) : a.Graphic.CompareTo(b.Graphic); }
         }
 
-        // The inputs a fill is built from: the wall's graphic and the roofs relative to it. A lookup
+        // The inputs a fill is built from: the piece's graphic, band and crown, and the roofs relative to it. A lookup
         // key may view the shared scratch buffer; stored keys own a copy.
         private struct Key : IEquatable<Key>
         {
