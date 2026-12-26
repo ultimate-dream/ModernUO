@@ -537,6 +537,68 @@ namespace Uohd.Physics
             return ground;
         }
 
+        // Sample the actual roof under a fine-grid point. A roof above the
+        // flight band, a wall or a neighbouring tile must never attract a flyer.
+        // Use 1/64 Z here so each foot can follow a slope between whole Z steps.
+        public static bool TryRoofZ64(IJumpTerrain terrain, int x, int y, int minZ, int maxZ, out int z64)
+        {
+            const int scale = Uohd.WorldModels.WorldModelPack.Scale;
+            int tx = TileOf(x * FineUnit), ty = TileOf(y * FineUnit);
+            var tiles = Statics;
+            int count = ProjectileStatics(terrain, tx, ty, tiles);
+            z64 = int.MinValue;
+            for (int i = 0; i < count; i++)
+            {
+                var tile = tiles[i];
+                if (!tile.Roof || tile.Wet || tile.Wall || tile.Z > maxZ) continue;
+                int u = x - tx * 22 + 11 - tile.SubX, v = y - ty * 22 + 11 - tile.SubY;
+                int top;
+                Uohd.WorldModels.CompiledWorldModel model;
+                if (Uohd.WorldModels.WorldModelCollision.TryGetModel(tile.Graphic, out model) && model.Triangles.Length > 0)
+                {
+                    if (!model.TryGetSupportZ(u * scale, v * scale, model.MaxZ, out top)) continue;
+                }
+                else
+                {
+                    var geometry = Uohd.World.Shapes.GetGeometry(tile.Graphic);
+                    if (geometry != null && geometry.Detailed && geometry.Parts.Length > 0)
+                    {
+                        const int unit = Uohd.World.ShapeGeometry.Unit;
+                        top = int.MinValue;
+                        foreach (var part in geometry.Parts)
+                            if (part.ContainsXY(u * unit, v * unit))
+                                top = System.Math.Max(top, part.TopAt(u * unit, v * unit) * scale / unit);
+                        if (top == int.MinValue) continue;
+                    }
+                    else
+                    {
+                        if ((uint)u >= 22 || (uint)v >= 22) continue;
+                        top = System.Math.Max(1, tile.Height) * scale;
+                    }
+                }
+                top += tile.Z * scale;
+                if (top >= minZ * scale && top <= maxZ * scale && top > z64) z64 = top;
+            }
+            return z64 != int.MinValue;
+        }
+
+        public static bool TryRoofSupport(IJumpTerrain terrain, JumpPoint point, int low, int high, out int support)
+        {
+            support = 0;
+            if (!TryRoofZ64(terrain, point.X, point.Y, low, high, out int center)) return false;
+            int highest = center;
+            const int r = Uohd.World.Shapes.BodyRadius;
+            for (int dx = -r; dx <= r; dx += 2 * r)
+            for (int dy = -r; dy <= r; dy += 2 * r)
+            {
+                if (TryRoofZ64(terrain, point.X + dx, point.Y + dy, low, high, out int z) &&
+                    System.Math.Abs(z - center) <= 4 * 64)
+                    highest = System.Math.Max(highest, z);
+            }
+            support = (int)-FloorDiv(-highest, 64);
+            return true;
+        }
+
         /// <summary>
         ///     Whether tile (x, y) blocks a body spanning [zBottom, zBottom + height): impassable land,
         ///     or an impassable static that rises above a step from the body's bottom.

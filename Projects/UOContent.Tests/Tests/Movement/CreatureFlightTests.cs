@@ -16,6 +16,150 @@ namespace UOContent.Tests.Movement;
 public class CreatureFlightTests
 {
     [Theory]
+    [InlineData(400)]
+    [InlineData(401)]
+    public void OnlyEquippedAngelWingsGrantHumanFlight(int body)
+    {
+        using var clock = new TimerWheelScope();
+        using var terrain = TestTerrain.Scope();
+        using var world = new MobileTestHarness();
+        using var state = PacketTestUtilities.CreateTestNetState();
+        var player = world.NewPlayer();
+        var oldFlight = MovementSettings.FlightEnabled;
+        try
+        {
+            ServerConfiguration.SetSetting("movement.flightEnabled", true);
+            MovementSettings.Configure();
+            player.Player = true;
+            player.Body = body;
+            player.Str = player.Dex = player.Hits = 100;
+            player.Stam = 100;
+            state.Account = new MockAccount();
+            state.Mobile = player;
+            player.NetState = state;
+            TestTerrain.FillLand(new Rectangle2D(1498, 1498, 20, 5), TestTiles.Grass, 0);
+            player.MoveToWorld(new Point3D(1500, 1500, 0), Map.Maps[1]);
+            player.Direction = Direction.East;
+            var fake = new Item(FlightWire.AngelWingGraphic) { Layer = Layer.Cloak };
+            player.AddItem(fake);
+            player.HandleFlightRequest(FlightWire.Takeoff);
+            Assert.False(player.InCreatureFlight);
+            fake.Delete();
+            var wings = new Server.Items.AngelWings();
+            if (player.Backpack == null)
+            {
+                player.AddItem(new Server.Items.Backpack());
+            }
+            player.Backpack.DropItem(wings);
+            player.HandleFlightRequest(FlightWire.Takeoff);
+            Assert.False(player.InCreatureFlight);
+            wings.OnDoubleClick(player);
+            Assert.Same(wings, player.FindItemOnLayer(Layer.Cloak));
+            player.HandleFlightRequest(FlightWire.Takeoff);
+            Assert.True(player.InCreatureFlight);
+            TimerWheelScope.RunFor(600);
+            Assert.True(player.InCreatureFlight);
+            player.Backpack.DropItem(wings);
+            TimerWheelScope.RunFor(200);
+            Assert.False(player.InCreatureFlight);
+            Assert.Equal(0, player.Z);
+        }
+        finally
+        {
+            player.NetState = null;
+            ServerConfiguration.SetSetting("movement.flightEnabled", oldFlight);
+            MovementSettings.Configure();
+        }
+    }
+
+    [Fact]
+    public void DragonPolymorphUsesRedDragonAndCreatureLabel()
+    {
+        Assert.Equal(0x3B, PolymorphEntry.Dragon.BodyID);
+        Assert.Equal(1153963, PolymorphEntry.Dragon.LocNumber);
+        Assert.True(FlightWire.HasWings(PolymorphEntry.Dragon.BodyID));
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public void DragonOnlyPerchesWhereItCanRelaunch(bool subTile, bool lowCeiling, bool parapet)
+    {
+        using var clock = new TimerWheelScope();
+        using var terrain = TestTerrain.Scope();
+        using var world = new MobileTestHarness();
+        using var state = PacketTestUtilities.CreateTestNetState();
+        var player = world.NewPlayer();
+        var oldFlight = MovementSettings.FlightEnabled;
+        var oldSubTile = MovementSettings.SubTileEnabled;
+        try
+        {
+            ServerConfiguration.SetSetting("movement.subTileEnabled", subTile);
+            ServerConfiguration.SetSetting("movement.flightEnabled", true);
+            MovementSettings.Configure();
+            player.Player = true;
+            player.Body = 400;
+            player.BodyMod = PolymorphEntry.Dragon.BodyID;
+            player.Str = player.Dex = player.Hits = 100;
+            player.Stam = 100;
+            state.Account = new MockAccount();
+            state.Mobile = player;
+            player.NetState = state;
+            TestTerrain.FillLand(new Rectangle2D(1498, 1498, 20, 5), TestTiles.Grass, 0);
+            if (parapet)
+            {
+                // The dragon leaves the launch at Z 20 and glides down to 19
+                // as it crosses the wall at Z 22 on the way to the roof.
+                TestTerrain.AddStatic(1501, 1500, TestTiles.Wall, 2);
+            }
+            for (int x = 1502; x < 1514; x++)
+            {
+                TestTerrain.AddStatic(x, 1500, TestTiles.Roof, 19);
+                if (lowCeiling) TestTerrain.AddStatic(x, 1500, TestTiles.Roof, 47);
+            }
+            player.MoveToWorld(new Point3D(1500, 1500, 0), Map.Maps[1]);
+            player.Direction = Direction.East;
+            player.HandleFlightRequest(FlightWire.Takeoff);
+            TimerWheelScope.RunFor(1700);
+            Assert.True(player.InCreatureFlight);
+            Assert.True(player.X >= 1503);
+            Assert.True(player.Z > 20);
+            player.HandleFlightRequest(FlightWire.Control(FlightKeys.Land));
+            TimerWheelScope.RunFor(1100);
+            Assert.True(player.InCreatureFlight);
+            if (lowCeiling)
+            {
+                Assert.True(player.X > 1505);
+                Assert.InRange(player.Z, 21, 30);
+                return;
+            }
+            Assert.Equal(20, player.Z);
+            Assert.True(player.TryGetFlightDrop(out var drop));
+            Assert.Equal((0L, 0L, 0L), (drop.VX, drop.VY, drop.VZ));
+            var perch = player.Location;
+            player.HandleFlightRequest(FlightWire.Control(FlightKeys.None));
+            TimerWheelScope.RunFor(750);
+            Assert.Equal(perch, player.Location);
+            player.HandleFlightRequest(FlightWire.Control(FlightKeys.Flap));
+            TimerWheelScope.RunFor(750);
+            Assert.True(player.Z >= 39);
+            player.BodyMod = 0;
+            TimerWheelScope.RunFor(200);
+            Assert.False(player.InCreatureFlight);
+            Assert.Equal(0, player.Z);
+        }
+        finally
+        {
+            player.NetState = null;
+            ServerConfiguration.SetSetting("movement.flightEnabled", oldFlight);
+            ServerConfiguration.SetSetting("movement.subTileEnabled", oldSubTile);
+            MovementSettings.Configure();
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void DragonFliesOnServerTicksAndLandsWithWalkPolicy(bool subTile)
@@ -60,9 +204,9 @@ public class CreatureFlightTests
             MovementSettings.Configure();
             Request(FlightWire.Takeoff);
             var bytes = state.SendBuffer.GetReadSpan();
-            Assert.True(bytes.Length >= 24);
-            Assert.Equal(FlightWire.Subcommand, bytes[^20]);
-            Assert.True(FlightWire.TryDecode(bytes[^19..].ToArray(), out uint serial, out var takeoff));
+            Assert.True(bytes.Length >= 25);
+            Assert.Equal(FlightWire.Subcommand, bytes[^(FlightWire.PayloadLength + 1)]);
+            Assert.True(FlightWire.TryDecode(bytes[^FlightWire.PayloadLength..].ToArray(), out uint serial, out var takeoff));
             Assert.Equal((uint)player.Serial, serial);
             Assert.True(takeoff.Active && takeoff.Flapping);
             Assert.False(player.Move(Direction.West));
@@ -79,7 +223,8 @@ public class CreatureFlightTests
             Assert.True(player.TryGetFlightDrop(out drop));
             Assert.True(drop.VZ > 0);
             Request(FlightWire.Control(FlightKeys.Land));
-            TimerWheelScope.RunFor(1800);
+            // A powered 70-degree climb gains more height before the approach.
+            for (int i = 0; i < 22 && player.InCreatureFlight; i++) TimerWheelScope.RunFor(100);
             Assert.Equal(start.Z, player.Z);
             Assert.False(player.TryGetFlightDrop(out _));
             if (!subTile)
@@ -90,9 +235,11 @@ public class CreatureFlightTests
             Assert.True(player.Move(Direction.West));
 
             // Bank in a circle over the fixture while climbing above ordinary mobile Z.
+            TimerWheelScope.RunFor(400); // Allow the 350 ms touchdown cooldown to expire.
             player.MoveToWorld(start, Map.Maps[1]);
-            Request(FlightWire.HighTakeoff);
-            for (int i = 0; i < 24; i++)
+            Request(FlightWire.Takeoff);
+            Assert.True(player.InCreatureFlight);
+            for (int i = 0; i < 48; i++)
             {
                 Request(FlightWire.Control(FlightKeys.Flap | FlightKeys.Down | FlightKeys.Right));
                 TimerWheelScope.RunFor(500);
@@ -100,12 +247,12 @@ public class CreatureFlightTests
             Assert.True(player.TryGetFlightDrop(out drop));
             Assert.Equal(SpherePhysics.ZToQ(FlightWire.Ceiling), drop.Z);
             Assert.Equal(0, drop.VZ);
-            Assert.Equal(FlightWire.LegacyCeiling, player.Z);
+            Assert.Equal(FlightWire.MobileZLimit, player.Z);
             var high = state.SendBuffer.GetReadSpan();
-            Assert.True(FlightWire.TryDecode(high[^19..].ToArray(), out _, out var frame));
+            Assert.True(FlightWire.TryDecode(high[^FlightWire.PayloadLength..].ToArray(), out _, out var frame));
             Assert.Equal(FlightWire.Ceiling, frame.Point.Z);
             Request(FlightWire.Control(FlightKeys.Land));
-            TimerWheelScope.RunFor(9000);
+            TimerWheelScope.RunFor(17500);
             Assert.False(player.InCreatureFlight);
             Assert.Equal(start.Z, player.Z);
 

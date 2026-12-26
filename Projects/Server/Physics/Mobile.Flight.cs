@@ -6,6 +6,8 @@ using Uohd.Physics;
 
 namespace Server
 {
+    public interface IFlightWings { }
+
     public partial class Mobile
     {
         private sealed class FlightSession
@@ -14,8 +16,10 @@ namespace Server
             public MapSphereTerrain Terrain;
             public CreatureFlight Motion;
             public Point3D SafeGround, Expected;
-            public FlightKeys Input;
+            public FlightInput Input;
             public int? SupportZ;
+            public int? RoofZ;
+            public bool ReleaseFlap;
             public FlightFrame? PendingMove;
             public long LastInput;
 #if ServUO
@@ -54,8 +58,12 @@ namespace Server
         }
 
         private JumpPoint FlightPosition => new JumpPoint(X * FineUnitsPerTile + SubX, Y * FineUnitsPerTile + SubY, Z);
+        private bool HasFlightSource => FlightWire.HasWings(Body.BodyID) ||
+            (FlightWire.CanWearWings(Body.BodyID) && FindItemOnLayer(Layer.Cloak) is Item wings &&
+             wings is IFlightWings && wings.ItemID == FlightWire.AngelWingGraphic && !wings.Deleted);
+
         private bool CanFlyForm => Server.Movement.Movement.FlightEnabled && !Deleted && Player &&
-            NetState != null && Alive && FlightWire.HasWings(Body.BodyID) && !Mounted && !Flying &&
+            NetState != null && Alive && HasFlightSource && !Mounted && !Flying &&
             !Frozen && !Paralyzed && Spell == null && Stam > 1 && Map != null && Map != Map.Internal;
 
         // An explicit takeoff distinguishes a flight-aware client from a legacy jump.
@@ -65,12 +73,12 @@ namespace Server
             {
                 if (_flight != null)
                 {
-                    _flight.Input = input;
+                    _flight.Input.Receive(input);
                     _flight.LastInput = Core.TickCount;
                 }
                 return true;
             }
-            if (!FlightWire.IsTakeoff(request))
+            if (request != FlightWire.Takeoff)
             {
                 return false;
             }
@@ -89,9 +97,8 @@ namespace Server
             _nextJumpTime = unchecked(now + 500);
             var start = FlightPosition;
             var terrain = new MapSphereTerrain(Map);
-            bool highFlight = request == FlightWire.HighTakeoff;
             int liftZ = Z + CreatureFlight.LiftHeight;
-            if (Z > sbyte.MaxValue || liftZ > (highFlight ? FlightWire.Ceiling : FlightWire.LegacyCeiling) ||
+            if (Z > sbyte.MaxValue || liftZ > FlightWire.Ceiling ||
                 !CreatureFlight.Clear(terrain, start, new JumpPoint(start.X, start.Y, liftZ)))
             {
                 SendJump(NetState, default);
@@ -100,7 +107,7 @@ namespace Server
 
             _flight = new FlightSession
             {
-                Map = Map, Terrain = terrain, Motion = new CreatureFlight(start, (byte)FineFacing, highFlight),
+                Map = Map, Terrain = terrain, Motion = new CreatureFlight(start, (byte)FineFacing),
                 SafeGround = Location, Expected = Location, LastInput = now
             };
             var beat = TimeSpan.FromMilliseconds(FlightWire.TickMs);
@@ -123,6 +130,13 @@ namespace Server
                 !Server.Movement.Movement.IsWetSupportAt(Map, new Point3D(ground.TileX, ground.TileY, ground.Z));
         }
 
+        private static bool CanLaunchFromRoof(FlightSession flight, JumpPoint start)
+        {
+            var lift = new JumpPoint(start.X, start.Y, start.Z + CreatureFlight.LiftHeight);
+            return lift.Z <= FlightWire.Ceiling &&
+                CreatureFlight.Clear(flight.Terrain, start, lift);
+        }
+
         private void TickFlight()
         {
             var flight = _flight;
@@ -136,9 +150,40 @@ namespace Server
                 return;
             }
             long age = unchecked(Core.TickCount - flight.LastInput);
-            var input = age > 3000 ? FlightKeys.Land : age > 750 ? FlightKeys.None : flight.Input;
+            var input = flight.Input.Take();
+            if (age > 750) input = age > 3000 ? FlightKeys.Land : FlightKeys.None;
             var start = flight.Motion.Frame.Point;
-            var frame = flight.Motion.Advance(input, flight.SupportZ);
+            if (flight.Motion.Perched)
+            {
+                if (age > 3000)
+                {
+                    EndFlight();
+                    return;
+                }
+                bool supported = SpherePhysics.TryRoofSupport(flight.Terrain, start, start.Z - 4, start.Z,
+                    out int top) && top == start.Z;
+                if ((input & FlightKeys.Flap) == 0) flight.ReleaseFlap = false;
+                if (supported && (input & FlightKeys.Down) == 0 &&
+                    (flight.ReleaseFlap || (input & FlightKeys.Flap) == 0))
+                {
+                    BroadcastFlight(flight.Motion.Frame);
+                    return;
+                }
+                if (!CanLaunchFromRoof(flight, start))
+                {
+                    // A structure can change after touchdown. Do not strand
+                    // the pilot or push them through a newly placed ceiling.
+                    EndFlight();
+                    return;
+                }
+                flight.Motion = new CreatureFlight(start, flight.Motion.Frame.Facing);
+                flight.RoofZ = null;
+                BroadcastFlight(flight.Motion.Frame);
+                return;
+            }
+            bool dive = (input & (FlightKeys.Up | FlightKeys.Down)) == FlightKeys.Up;
+            bool approach = input == FlightKeys.Land || flight.Motion.Landing || dive;
+            var frame = flight.Motion.Advance(input, approach && flight.RoofZ.HasValue ? flight.RoofZ : flight.SupportZ);
             var point = frame.Point;
             if (frame.Flapping && frame.Speed == 0 && point.Z == start.Z)
             {
@@ -147,6 +192,13 @@ namespace Server
                 return;
             }
             int floor = CreatureFlight.Floor(flight.Terrain, point, start.Z);
+            bool roof = SpherePhysics.TryRoofSupport(flight.Terrain, point,
+                start.Z - CreatureFlight.SupportProbeHeight, start.Z + CreatureFlight.SkimHeight, out int roofZ) && roofZ > floor;
+            if (roof && point.Z <= roofZ + 2)
+            {
+                frame = flight.Motion.FollowRoof(start, roofZ, input);
+                point = frame.Point;
+            }
             bool landing = point.Z <= floor && (start.Z > floor || flight.Motion.Landing && start.Z == floor);
             if (landing)
             {
@@ -161,8 +213,12 @@ namespace Server
                 EndFlight();
                 return;
             }
+            // Descend with feet extended, even after a failed approach. Tucking can
+            // leave a rejected landing inside the top of an impassable item.
             if (point.Z < sbyte.MinValue || (landing ? !CanTouchDown(point) : point.Z <= floor) ||
-                !CreatureFlight.Clear(flight.Terrain, start, point))
+                flight.Motion.Perched && (!Map.CanFit(point.TileX, point.TileY, point.Z, CharacterJump.FootHeight,
+                    true, point.TileX != X || point.TileY != Y, false) || !CanLaunchFromRoof(flight, point)) ||
+                !CreatureFlight.Clear(flight.Terrain, start, point, airborne: !landing && !flight.Motion.Perched && point.Z >= start.Z))
             {
                 // A wall, an eave, water, or an occupied tile isn't a touchdown.
                 // Try level travel over it, or climb in place against a wall.
@@ -171,18 +227,28 @@ namespace Server
                     EndFlight();
                     return;
                 }
+                // At a rising eave ease up in place before crossing the lip.
+                // Never move through a wall or acquire a perch from below.
+                // The leading corner of the collision box can meet the eave
+                // while the centre is still in air. Only use it for clearance.
+                int dx = Math.Sign(point.X - start.X), dy = Math.Sign(point.Y - start.Y);
+                bool lip = roof && roofZ >= start.Z || (dx != 0 || dy != 0) &&
+                    SpherePhysics.TryRoofZ64(flight.Terrain, point.X + dx * Uohd.World.Shapes.BodyRadius,
+                        point.Y + dy * Uohd.World.Shapes.BodyRadius, start.Z - 1, start.Z + CreatureFlight.SkimHeight, out _);
+                int rise = lip ? Math.Min(2, FlightWire.Ceiling - start.Z) : 0;
+                roof = false;
                 point = new JumpPoint(frame.Point.X, frame.Point.Y, start.Z);
-                if (floor >= start.Z || !CreatureFlight.Clear(flight.Terrain, start, point))
+                if (floor >= start.Z || !CreatureFlight.Clear(flight.Terrain, start, point, airborne: true))
                 {
-                    point = new JumpPoint(start.X, start.Y, Math.Max(start.Z, frame.Point.Z));
-                    if (point.Z == start.Z || !CreatureFlight.Clear(flight.Terrain, start, point))
+                    point = new JumpPoint(start.X, start.Y, Math.Max(start.Z + rise, frame.Point.Z));
+                    if (point.Z == start.Z || !CreatureFlight.Clear(flight.Terrain, start, point, airborne: true))
                     {
                         HoldFlight(flight, start);
                         return;
                     }
                     floor = CreatureFlight.Floor(flight.Terrain, point, start.Z);
                 }
-                frame = flight.Motion.Deflect(start, point);
+                frame = flight.Motion.Deflect(start, point, rise > 0 && point.Z > start.Z);
                 landing = false;
             }
             var destination = landing ? point : frame.WorldPoint;
@@ -217,9 +283,17 @@ namespace Server
                 return;
             }
             flight.SupportZ = null;
+            flight.RoofZ = roof && point.Z >= roofZ ? roofZ : (int?)null;
+            if (flight.Motion.Perched)
+            {
+                flight.ReleaseFlap = (input & FlightKeys.Flap) != 0;
+                BroadcastFlight(frame);
+                return;
+            }
             // Save a reachable, supported position for logout, world saves and lost forms.
             var ground = new JumpPoint(X * FineUnitsPerTile, Y * FineUnitsPerTile, floor);
-            bool near = point.Z - floor <= CreatureFlight.ApproachHeight;
+            // A fast dive can descend another eight Z before the next sample.
+            bool near = point.Z - floor <= CreatureFlight.SupportProbeHeight;
             bool changed = X != flight.SafeGround.X || Y != flight.SafeGround.Y || floor != flight.SafeGround.Z;
             if ((near || changed) && CanTouchDown(ground))
             {
@@ -240,6 +314,7 @@ namespace Server
         private void HoldFlight(FlightSession flight, JumpPoint start)
         {
             flight.SupportZ = null;
+            flight.RoofZ = null;
             BroadcastFlight(flight.Motion.Deflect(start, start));
         }
 

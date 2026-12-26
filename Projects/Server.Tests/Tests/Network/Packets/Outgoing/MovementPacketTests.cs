@@ -9,8 +9,8 @@ public class MovementPacketTests
     [Theory]
     [InlineData(false, false, 2)]
     [InlineData(true, false, 3)]
-    [InlineData(false, true, 14)]
-    [InlineData(true, true, 15)]
+    [InlineData(false, true, 6)]
+    [InlineData(true, true, 7)]
     public void UohdMovementOfferKeepsFramingAndPolicySeparate(bool enabled, bool flight, byte flags)
     {
         using var state = PacketTestUtilities.CreateTestNetState();

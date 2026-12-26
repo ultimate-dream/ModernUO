@@ -25,7 +25,7 @@ namespace Server.Gumps
         public static readonly PolymorphEntry Troll = new(8425, 0x36, 1015251, 25, 9);
         public static readonly PolymorphEntry Ettin = new(8408, 0x02, 1015252, 25, 8);
         public static readonly PolymorphEntry Daemon = new(8403, 0x09, 1015253, 25, 8);
-        public static readonly PolymorphEntry Dragon = new(0x20D6, 0x0C, 1041251, 20, 8);
+        public static readonly PolymorphEntry Dragon = new(0x20D6, 0x3B, 1153963, 20, 8);
 
         private PolymorphEntry(int art, int body, int locNum, int x, int y)
         {

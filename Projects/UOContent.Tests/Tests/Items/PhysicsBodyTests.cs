@@ -227,7 +227,7 @@ public class PhysicsBodyTests : IDisposable
         var wall = new Item(0xE3D) { Movable = false };
         _world.TrackItem(wall);
         wall.MoveToWorld(new Point3D(player.X + 2, player.Y, floor + 18), _map);
-        Command(state, FlightWire.HighTakeoff);
+        Command(state, FlightWire.Takeoff);
         RunFor(500);
         Command(state, FlightWire.Control(FlightKeys.Flap));
         RunFor(650);
@@ -251,8 +251,8 @@ public class PhysicsBodyTests : IDisposable
         using var state = PacketTestUtilities.CreateTestNetState();
         var player = Player(state, 1500, 1600);
         player.BodyMod = PolymorphEntry.Dragon.BodyID;
-        Command(state, FlightWire.HighTakeoff);
-        for (int i = 0; i < 24; i++)
+        Command(state, FlightWire.Takeoff);
+        for (int i = 0; i < 48; i++)
         {
             Command(state, FlightWire.Control(FlightKeys.Flap | FlightKeys.Down | FlightKeys.Right));
             RunFor(500);
@@ -314,7 +314,13 @@ public class PhysicsBodyTests : IDisposable
         Assert.Equal(body.VX, bodies[0].body.VX);
 
         var top = item.Z;
-        RunFor(1000); // it rises at first, as the flyer did
+        // A steep climb can carry the item upward for more than half a second.
+        // Check both halves of the arc and bound the return by its release velocity.
+        Assert.True(body.VZ > 0);
+        RunFor(200);
+        Assert.True(item.Z > top, "it should continue climbing after release");
+        int returnTicks = (int)(2 * body.VZ / SpherePhysics.Gravity) + 3;
+        RunFor(returnTicks * SpherePhysics.TickMs - 200);
         Assert.True(item.Z < top, "it should fall");
         Assert.True(player.InCreatureFlight, "the flyer should fly on");
         Assert.True(player.X > from.X + 1, $"the flyer should fly on (at {player.Location}, from {from})");
