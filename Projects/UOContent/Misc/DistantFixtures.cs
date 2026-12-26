@@ -11,7 +11,7 @@ namespace Server.Misc
     // opt-in stream of visible ground scenery. Never enumerate mobiles or contents.
     public sealed class DistantFixtures
     {
-        private const int Stripe = 16, Half = 264, Width = Half * 2;
+        private const int Stripe = 16;
         private static readonly Dictionary<Mobile, DistantFixtures> Views = new Dictionary<Mobile, DistantFixtures>();
         private readonly Mobile _viewer;
         private readonly NetState _connection;
@@ -19,9 +19,9 @@ namespace Server.Misc
         private readonly List<Item> _expired = new List<Item>();
         private readonly WorldObjectFields[] _batch = new WorldObjectFields[FixtureWire.MaxRecords];
         private Map _map;
-        private int _left, _top, _stripe;
+        private int _left, _top, _stripe, _width;
         private long _renewed;
-        private bool _enabled;
+        private bool _enabled, _cache;
 #if ServUO
         private readonly Timer _timer;
 #else
@@ -47,7 +47,7 @@ namespace Server.Misc
 
         public static bool Handle(Mobile viewer, string command)
         {
-            bool enable = command == FixtureWire.Subscribe;
+            bool enable = command == FixtureWire.Subscribe || command == FixtureWire.Cache;
             if (!enable && command != FixtureWire.Unsubscribe)
             {
                 return false;
@@ -73,6 +73,7 @@ namespace Server.Misc
                 view._map = null;
             }
             view._enabled = enable;
+            view._cache = command == FixtureWire.Cache;
             view._renewed = Core.TickCount;
             return true;
         }
@@ -115,35 +116,37 @@ namespace Server.Misc
 #endif
         }
 
-        private void Discover()
+        private void Discover(int width)
         {
-            int x = (_viewer.X / Stripe) * Stripe + Stripe / 2 - Half;
-            int y = (_viewer.Y / Stripe) * Stripe + Stripe / 2 - Half;
+            int x = (_viewer.X / Stripe) * Stripe + Stripe / 2 - width / 2;
+            int y = (_viewer.Y / Stripe) * Stripe + Stripe / 2 - width / 2;
             int dx = x - _left, dy = y - _top;
             if (_map != _viewer.Map)
             {
                 _known.Clear();
                 _map = _viewer.Map;
-                Scan(x, y, Width, Width);
+                Scan(x, y, width, width);
             }
-            else if (Math.Abs(dx) >= Width || Math.Abs(dy) >= Width)
+            else if (_width != width || Math.Abs(dx) >= width || Math.Abs(dy) >= width)
             {
-                Scan(x, y, Width, Width);
+                _stripe = 0;
+                Scan(x, y, width, width);
             }
             else
             {
                 // Read just the entering edges plus one stripe for newly placed fixtures.
                 if (dx != 0)
                 {
-                    Scan(dx < 0 ? x : _left + Width, y, Math.Abs(dx), Width);
+                    Scan(dx < 0 ? x : _left + width, y, Math.Abs(dx), width);
                 }
                 if (dy != 0)
                 {
-                    Scan(Math.Max(x, _left), dy < 0 ? y : _top + Width, Width - Math.Abs(dx), Math.Abs(dy));
+                    Scan(Math.Max(x, _left), dy < 0 ? y : _top + width, width - Math.Abs(dx), Math.Abs(dy));
                 }
-                Scan(x + _stripe, y, Stripe, Width);
-                _stripe = (_stripe + Stripe) % Width;
+                Scan(x + _stripe, y, Stripe, width);
+                _stripe = (_stripe + Stripe) % width;
             }
+            _width = width;
             _left = x;
             _top = y;
         }
@@ -173,17 +176,27 @@ namespace Server.Misc
                 return;
             }
 
-            Discover();
+            int radius = _viewer.InCreatureFlight ? FixtureWire.FlightRadius : FixtureWire.Radius;
+            // Include the snapped centre offset and round to whole refresh stripes.
+            Discover((radius * 2 + Stripe * 2 - 1) / Stripe * Stripe);
             int count = 0;
             foreach (var pair in _known)
             {
                 var item = pair.Key;
                 var entry = pair.Value;
                 int dx = item.X - _viewer.X, dy = item.Y - _viewer.Y;
-                bool discard = item.Map != _map || item.X < _left || item.X >= _left + Width ||
-                               item.Y < _top || item.Y >= _top + Width || !Fixture(item);
-                if (discard || !item.Visible || dx * dx + dy * dy > FixtureWire.Radius * FixtureWire.Radius ||
-                    !_viewer.CanSee(item))
+                int distance = dx * dx + dy * dy;
+                bool outside = item.X < _left || item.X >= _left + _width ||
+                               item.Y < _top || item.Y >= _top + _width;
+                // A cached object can survive leaving the discovery square.
+                // Revoke it immediately if moved, hidden or picked up. Only
+                // publish changed state when it comes back into view.
+                bool retain = _cache && entry.Last.Serial != 0 && item.Map == _map &&
+                    distance > radius * radius && distance <= FixtureWire.CacheRadius * FixtureWire.CacheRadius &&
+                    entry.Last.X == item.X && entry.Last.Y == item.Y && Fixture(item) && item.Visible && _viewer.CanSee(item);
+                if (retain && Same(entry.Last, Record(item))) continue;
+                bool discard = item.Map != _map || outside || !Fixture(item);
+                if (discard || !item.Visible || distance > radius * radius || !_viewer.CanSee(item))
                 {
                     if (entry.Last.Serial != 0)
                     {

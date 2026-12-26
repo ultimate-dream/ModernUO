@@ -63,6 +63,7 @@ public class DistantFixtureTests
             return results;
         }
 
+        bool oldFlight = Server.Movement.Movement.FlightEnabled;
         try
         {
             player.MoveToWorld(start, map);
@@ -104,6 +105,38 @@ public class DistantFixtureTests
             records = Receive();
             Assert.Equal(door.ItemID, records[door.Serial.Value].Graphic);
             Assert.Equal(0, records[extra.Serial.Value].Graphic);
+
+            // The same subscription should expand on takeoff, then withdraw
+            // the distant lamp when the player returns to the ground.
+            ServerConfiguration.SetSetting("movement.flightEnabled", true);
+            Server.Movement.Movement.Configure();
+            player.Player = true;
+            player.Body = 400;
+            player.BodyMod = Server.Gumps.PolymorphEntry.Dragon.BodyID;
+            player.Str = player.Dex = player.Hits = 100;
+            player.Stam = 100;
+            Request(Uohd.Physics.FlightWire.Takeoff);
+            Assert.True(player.InCreatureFlight);
+            Assert.Equal(extra.ItemID, Receive()[extra.Serial.Value].Graphic);
+            player.BodyMod = 0;
+            Assert.Equal(0, Receive(500)[extra.Serial.Value].Graphic);
+            Assert.False(player.InCreatureFlight);
+            // The cached subscription only widens retention for records
+            // already delivered. Returning to the same lamp needs no packet.
+            Request(FixtureWire.Cache);
+            Assert.Empty(Receive());
+            player.MoveToWorld(At(162), map);
+            Assert.Equal(extra.ItemID, Receive()[extra.Serial.Value].Graphic);
+            player.MoveToWorld(start, map);
+            Assert.False(Receive().ContainsKey(extra.Serial.Value));
+            player.MoveToWorld(At(162), map);
+            Assert.False(Receive().ContainsKey(extra.Serial.Value));
+            player.MoveToWorld(start, map);
+            Receive();
+            extra.Visible = false;
+            Assert.Equal(0, Receive()[extra.Serial.Value].Graphic);
+            extra.Visible = true;
+            Assert.Empty(Receive());
             Request(FixtureWire.Unsubscribe);
             door.Hue = 20;
             Assert.Empty(Receive());
@@ -122,6 +155,8 @@ public class DistantFixtureTests
             Request(FixtureWire.Unsubscribe);
             TimerWheelScope.RunFor(250);
             player.NetState = null;
+            ServerConfiguration.SetSetting("movement.flightEnabled", oldFlight);
+            Server.Movement.Movement.Configure();
         }
     }
 }

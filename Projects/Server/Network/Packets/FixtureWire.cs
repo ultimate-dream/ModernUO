@@ -5,10 +5,13 @@ namespace Uohd.Movement
     // classic packet lengths so a mixed-version peer can simply ignore the command.
     public static class FixtureWire
     {
-        public const string Subscribe = "view:far", Unsubscribe = "view:near";
+        public const string Subscribe = "view:far", Cache = "view:cache", Unsubscribe = "view:near";
         public const ushort Subcommand = 0x0089;
         public const byte Version = 1;
-        public const int Radius = 252, MaxRecords = 128;
+        public const int Radius = 252, FlightRadius = 412, MaxRecords = 128;
+        // Retain already delivered scenery for a return flight. Never use the
+        // retention boundary to discover items or grant interaction range.
+        public const int CacheRadius = FlightRadius + 96;
         public const int Header = 7, Record = ClassicWire.WorldObjectExtendedLength;
         private static readonly ClassicFraming Framing = new ClassicFraming(true, true, true, true, false);
 
